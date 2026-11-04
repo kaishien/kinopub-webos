@@ -90,6 +90,37 @@ export class ApiService {
     this.proxy = { ...proxy, host: proxy.host.trim() }
   }
 
+  /** Signed playlists keep their original URL; CDN requests stay with the player's normal loader. */
+  proxyPlaylist(url: string, signal: AbortSignal): Promise<{ status: number; body: string }> | null {
+    if (!this.proxy.enabled) return null
+
+    let target: URL
+
+    try {
+      target = new URL(url)
+    } catch {
+      return null
+    }
+
+    if (!API_HOSTS.some((host) => host === target.origin) || !target.pathname.startsWith('/manifest/')) return null
+    if (target.username || target.password || target.hash) {
+      return Promise.reject(new ProxyTransportError('Некорректная ссылка на список сегментов видео'))
+    }
+    if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
+
+    const controller = new AbortController()
+    const transportSignal = this.transportController.signal
+    const abort = () => controller.abort()
+
+    signal.addEventListener('abort', abort, { once: true })
+    transportSignal.addEventListener('abort', abort, { once: true })
+
+    return proxyRequest(url, 'GET', undefined, this.proxy, controller.signal).finally(() => {
+      signal.removeEventListener('abort', abort)
+      transportSignal.removeEventListener('abort', abort)
+    })
+  }
+
   async checkProxy(proxy: SocksProxySettings, signal?: AbortSignal): Promise<void> {
     const probe = new ApiService()
 

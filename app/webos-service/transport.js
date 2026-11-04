@@ -31,7 +31,7 @@ function validateRequest(options) {
     url.password ||
     url.hash ||
     !ALLOWED_HOSTS.includes(url.hostname) ||
-    !/^\/(v1|oauth2)\//.test(url.pathname) ||
+    (!/^\/(v1|oauth2)\//.test(url.pathname) && !(options.method === 'GET' && url.pathname.startsWith('/manifest/'))) ||
     !['GET', 'POST'].includes(options.method) ||
     (options.body !== undefined && (typeof options.body !== 'string' || Buffer.byteLength(options.body) > 65536)) ||
     !proxy ||

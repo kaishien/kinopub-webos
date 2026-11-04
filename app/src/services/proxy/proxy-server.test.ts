@@ -72,12 +72,31 @@ describe('webOS SOCKS transport', () => {
     expect(ALLOWED_HOSTS).toEqual(API_HOSTS.map((host) => new URL(host).hostname))
   })
 
+  it.each(API_HOSTS)('allows player playlists from API host %s', (host) => {
+    const url = `${host}/manifest/hls4/signed-path/123.m3u8?quality=1080p`
+
+    expect(validateRequest({ ...valid, url }).href).toBe(url)
+  })
+
+  it('keeps manifest requests read-only while preserving API form posts', () => {
+    expect(() => validateRequest({ ...valid, url: 'https://api.teleos.club/manifest/hls4/123.m3u8', method: 'POST' })).toThrow(
+      'INVALID_REQUEST',
+    )
+    expect(validateRequest({ ...valid, method: 'POST', body: 'watched=1' }).pathname).toBe('/v1/user')
+    expect(validateRequest({ ...valid, url: 'https://api.teleos.club/oauth2/token', method: 'POST' }).pathname).toBe('/oauth2/token')
+  })
+
   it.each([
     'http://api.teleos.club/v1/user',
     'https://api.teleos.club:8443/v1/user',
     'https://api.teleos.club.evil.test/v1/user',
     'https://api.teleos.club/video.mp4',
     'https://api.teleos.club/v1/../../video.mp4',
+    'https://api.teleos.club/manifest/../video.mp4',
+    'https://api.teleos.club/manifest-other/video.m3u8',
+    'https://cdn.example/manifest/hls4/123.m3u8',
+    'https://api.teleos.club.evil.test/manifest/hls4/123.m3u8',
+    'http://api.teleos.club/manifest/hls4/123.m3u8',
     'https://username:password@api.teleos.club/v1/user',
   ])('rejects unsupported destinations: %s', (url) => {
     expect(() => validateRequest({ ...valid, url })).toThrow('INVALID_REQUEST')

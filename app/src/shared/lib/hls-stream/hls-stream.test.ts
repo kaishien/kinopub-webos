@@ -30,6 +30,18 @@ describe('HlsStream', () => {
   })
 
   describe('lifecycle', () => {
+    it('installs the playlist transport without replacing the segment loader', () => {
+      const stream = new HlsStream('auto', () => null)
+
+      stream.attach(element())
+      stream.load(URL1)
+
+      expect(FakeHls.last.config.pLoader).toBeTypeOf('function')
+      expect(FakeHls.last.config.fLoader).toBeUndefined()
+      expect(FakeHls.last.config.loader).toBeUndefined()
+      stream.dispose()
+    })
+
     it('does nothing until both an element and a URL are known', () => {
       const stream = new HlsStream('auto')
 

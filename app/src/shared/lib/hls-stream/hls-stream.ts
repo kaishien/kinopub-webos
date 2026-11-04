@@ -14,6 +14,7 @@ import Hls, {
 import { makeAutoObservable, runInAction } from 'mobx'
 import type { VideoQuality } from '@/services/api/api.types'
 import type { QualityPreference } from '@/services/settings/settings.service'
+import { createPlaylistLoader, type PlaylistRequest } from './playlist-loader'
 
 export interface StreamVariant {
   level: number
@@ -69,11 +70,14 @@ export class HlsStream {
   private networkRetries = 0
   private mediaRetries = 0
 
-  constructor(quality: QualityPreference) {
+  constructor(
+    quality: QualityPreference,
+    private readonly playlistRequest?: PlaylistRequest,
+  ) {
     this.quality = quality
-    makeAutoObservable<this, 'hls' | 'element' | 'url' | 'startPosition' | 'networkRetries' | 'mediaRetries'>(
+    makeAutoObservable<this, 'hls' | 'element' | 'url' | 'startPosition' | 'networkRetries' | 'mediaRetries' | 'playlistRequest'>(
       this,
-      { hls: false, element: false, url: false, startPosition: false, networkRetries: false, mediaRetries: false },
+      { hls: false, element: false, url: false, startPosition: false, networkRetries: false, mediaRetries: false, playlistRequest: false },
       { autoBind: true },
     )
   }
@@ -176,6 +180,7 @@ export class HlsStream {
     }
 
     const hls = new Hls({
+      pLoader: this.playlistRequest ? createPlaylistLoader(this.playlistRequest) : undefined,
       enableWorker: false,
       maxBufferLength: 40,
       backBufferLength: 30,

@@ -114,7 +114,7 @@ export class ProxySettingsViewModel {
       this.services.settings.setProxy(proxy)
       void this.services.auth.init()
       void this.services.queryClient.invalidateQueries()
-      this.services.ui.showToast(proxy.enabled ? 'Прокси включён для каталога и входа' : 'Прокси выключен')
+      this.services.ui.showToast(proxy.enabled ? 'Прокси включён' : 'Прокси выключен')
 
       return true
     } catch (error) {

@@ -21,7 +21,6 @@ export const ProxySettings = observer(function ProxySettings({ onClose, returnFo
 
   return createPortal(
     <Sheet title="Прокси SOCKS5" onClose={closeOrBlur} focusKey="PROXY" initialFocusKey="PROXY-enabled" returnFocusKey={returnFocusKey}>
-      <p className={styles.description}>Для каталога и входа в аккаунт. Видео и изображения загружаются напрямую.</p>
       <SheetOption focusKey="PROXY-enabled" active={vm.enabled} onPress={vm.toggle}>
         {vm.enabled ? 'Включён' : 'Выключен'}
       </SheetOption>

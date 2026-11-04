@@ -21,7 +21,7 @@ export class ChannelPlayerScreenViewModel {
   error = ''
   loading = true
   readonly channels: Query<TvChannel[]>
-  readonly stream = new HlsStream('auto')
+  readonly stream: HlsStream
   private hudTimer: number | null = null
   private startTimer: number | null = null
   private readonly unsubscribe: () => void
@@ -31,6 +31,8 @@ export class ChannelPlayerScreenViewModel {
     readonly channelId: number,
   ) {
     const { api, queryClient, remote } = services
+
+    this.stream = new HlsStream('auto', (url, signal) => api.proxyPlaylist(url, signal))
 
     this.channels = new Query<TvChannel[]>({
       queryClient,

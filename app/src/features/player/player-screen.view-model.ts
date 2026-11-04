@@ -100,7 +100,7 @@ export class PlayerScreenViewModel {
     this.time = params.startTime
     this.position = params.startTime
     this.resumeAt = params.startTime > 0 ? params.startTime : null
-    this.stream = new HlsStream(params.quality ?? settings.values.quality)
+    this.stream = new HlsStream(params.quality ?? settings.values.quality, (url, signal) => api.proxyPlaylist(url, signal))
     this.subtitles = new SubtitleTracks(ui)
     this.nextUp = new NextUp({
       hasNext: () => !!this.next,
@@ -659,7 +659,11 @@ export class PlayerScreenViewModel {
   private commitSeek() {
     const el = this.element
 
-    if (el && this.seekPreview !== null) el.currentTime = this.seekPreview
+    if (el && this.seekPreview !== null) {
+      el.currentTime = this.seekPreview
+      // timeupdate can arrive only after buffering; keep the bar at the committed target meanwhile.
+      this.time = this.seekPreview
+    }
 
     this.seekPreview = null
     this.seekStep = SEEK_STEP_MIN

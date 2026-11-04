@@ -348,6 +348,60 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('seeking', () => {
+    it.each([
+      [600, 600, 1200],
+      [1200, -600, 600],
+      [600, -600, 0],
+    ])('keeps the bar at the committed position while buffering (%i + %i)', async (start, delta, target) => {
+      const { vm, el } = await setup()
+
+      el.duration = 2400
+      el.fire('durationchange')
+      el.currentTime = start
+      el.fire('timeupdate')
+      vm.seekBy(delta)
+
+      expect(vm.shownTime).toBe(target)
+      vi.advanceTimersByTime(500)
+      el.fire('seeking')
+      el.fire('waiting')
+
+      // webOS can buffer for seconds before emitting the next timeupdate.
+      expect(vm.seekPreview).toBeNull()
+      expect(el.currentTime).toBe(target)
+      expect(vm.shownTime).toBe(target)
+      expect(vm.progress).toBe((target / 2400) * 100)
+      expect(vm.remaining).toBe(2400 - target)
+      vi.advanceTimersByTime(1000)
+      expect(vm.shownTime).toBe(target)
+
+      el.currentTime = target + 1
+      el.fire('playing')
+      el.fire('timeupdate')
+      expect(vm.shownTime).toBe(target + 1)
+    })
+
+    it('keeps a second seek target when the first seek is still buffering', async () => {
+      const { vm, el } = await setup()
+
+      el.duration = 2400
+      el.currentTime = 100
+      el.fire('timeupdate')
+      vm.seekBy(30)
+      vi.advanceTimersByTime(500)
+      el.fire('waiting')
+      expect(vm.shownTime).toBe(130)
+
+      vm.seekBy(20)
+      expect(vm.shownTime).toBe(150)
+      el.fire('timeupdate')
+      expect(vm.shownTime).toBe(150)
+      vi.advanceTimersByTime(500)
+      expect(vm.seekPreview).toBeNull()
+      expect(vm.shownTime).toBe(150)
+      expect(el.currentTime).toBe(150)
+    })
+
     it('previews the new position and commits it after a short pause', async () => {
       const { vm, el } = await setup()
 

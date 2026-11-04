@@ -46,7 +46,7 @@ function serviceError(code: unknown): ProxyTransportError {
   }
 }
 
-/** Only ApiService uses this transport; images and the media player retain their direct connections. */
+/** API requests and player playlists use this transport; media segments and images retain their direct connections. */
 export function proxyRequest(
   url: string,
   method: 'GET' | 'POST',

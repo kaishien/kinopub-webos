@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { API_HOSTS, ApiError, ApiService, CLIENT_ID } from './api.service'
+import { proxyRequest } from '@/services/proxy/proxy-transport'
+import type * as ProxyTransport from '@/services/proxy/proxy-transport'
+
+vi.hoisted(() => vi.resetModules())
+vi.mock('@/services/proxy/proxy-transport', async (original) => ({
+  ...(await original<typeof ProxyTransport>()),
+  proxyRequest: vi.fn(),
+}))
 
 type FetchMock = Mock<typeof fetch>
 
@@ -31,10 +39,116 @@ describe('ApiService', () => {
   beforeEach(() => {
     fetchMock = vi.fn() as FetchMock
     vi.stubGlobal('fetch', fetchMock)
+    vi.mocked(proxyRequest).mockReset()
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  describe('player playlists', () => {
+    const proxy = { enabled: true, host: 'proxy.example', port: 1080, username: '', password: '' }
+    const url = 'https://api.teleos.club/manifest/hls4/signed%2Fpath/video.m3u8?signature=a%2Bb'
+
+    it.each([url, 'https://api.srvkp.net/manifest/hls4/signed/video/audio/2.m3u8'])(
+      'proxies the exact signed URL %s',
+      async (signedUrl) => {
+        const api = new ApiService()
+        const response = { status: 200, body: '#EXTM3U\nrelative/level.m3u8' }
+
+        api.setProxy(proxy)
+        api.setToken('account-token')
+        api.setPreferredHost(API_HOSTS[0])
+        vi.mocked(proxyRequest).mockResolvedValue(response)
+
+        await expect(api.proxyPlaylist(signedUrl, new AbortController().signal)).resolves.toEqual(response)
+        expect(proxyRequest).toHaveBeenCalledWith(signedUrl, 'GET', undefined, proxy, expect.any(AbortSignal))
+        expect(fetchMock).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each(['https://cdn.example/manifest/level.m3u8', 'https://api.teleos.club/v1/user', 'http://api.teleos.club/manifest/a', 'invalid'])(
+      'leaves non-playlist API requests to the normal loader: %s',
+      (otherUrl) => {
+        const api = new ApiService()
+
+        api.setProxy(proxy)
+        expect(api.proxyPlaylist(otherUrl, new AbortController().signal)).toBeNull()
+        expect(proxyRequest).not.toHaveBeenCalled()
+      },
+    )
+
+    it('uses the normal loader when the proxy is disabled', () => {
+      expect(new ApiService().proxyPlaylist(url, new AbortController().signal)).toBeNull()
+      expect(proxyRequest).not.toHaveBeenCalled()
+    })
+
+    it.each(['https://user:password@api.teleos.club/manifest/a', `${url}#fragment`])(
+      'rejects invalid API playlist URLs without falling back: %s',
+      async (invalidUrl) => {
+        const api = new ApiService()
+
+        api.setProxy(proxy)
+        await expect(api.proxyPlaylist(invalidUrl, new AbortController().signal)).rejects.toThrow('Некорректная ссылка')
+        expect(proxyRequest).not.toHaveBeenCalled()
+      },
+    )
+
+    it('does not start an already cancelled request', async () => {
+      const api = new ApiService()
+      const controller = new AbortController()
+
+      api.setProxy(proxy)
+      controller.abort()
+      await expect(api.proxyPlaylist(url, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(proxyRequest).not.toHaveBeenCalled()
+    })
+
+    it.each(['caller', 'settings'])('cancels in-flight playlists when %s changes', async (source) => {
+      const api = new ApiService()
+      const controller = new AbortController()
+
+      api.setProxy(proxy)
+      vi.mocked(proxyRequest).mockImplementation(
+        (_url, _method, _body, _proxy, signal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+          }),
+      )
+      const result = api.proxyPlaylist(url, controller.signal)
+      const rejection = expect(result).rejects.toMatchObject({ name: 'AbortError' })
+
+      if (source === 'caller') controller.abort()
+      else api.setProxy({ ...proxy, enabled: false })
+
+      await rejection
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('detaches cancellation listeners after completion', async () => {
+      const api = new ApiService()
+      const controller = new AbortController()
+
+      api.setProxy(proxy)
+      vi.mocked(proxyRequest).mockResolvedValue({ status: 200, body: '#EXTM3U' })
+      await api.proxyPlaylist(url, controller.signal)
+      const signal = vi.mocked(proxyRequest).mock.calls[0][4]
+
+      controller.abort()
+      api.setProxy({ ...proxy, enabled: false })
+      expect(signal.aborted).toBe(false)
+    })
+
+    it('propagates proxy failure without a direct retry or host rewrite', async () => {
+      const api = new ApiService()
+      const error = new Error('Proxy unavailable')
+
+      api.setProxy(proxy)
+      vi.mocked(proxyRequest).mockRejectedValue(error)
+      await expect(api.proxyPlaylist(url, new AbortController().signal)).rejects.toBe(error)
+      expect(proxyRequest).toHaveBeenCalledOnce()
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
   })
 
   describe('query string', () => {
