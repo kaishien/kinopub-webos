@@ -1,0 +1,444 @@
+import { makeAutoObservable, reaction, runInAction } from 'mobx'
+import type { StreamKind, VideoFile, VideoQuality } from '@/services/api/api.types'
+import type { QualityPreference } from '@/services/settings/settings.service'
+import { HlsStream, type StreamFailure } from '@/shared/lib/hls-stream/hls-stream'
+import type { PlaylistRequest } from '@/shared/lib/hls-stream/playlist-loader'
+import { Scope } from '@/shared/view-model/use-view-model'
+import { StallWatchdog, type StallKind } from '../watchdog/stall-watchdog'
+
+export interface PlaybackSessionOptions {
+  startTime: number
+  quality: QualityPreference
+  trailerUrl?: string
+  files: () => VideoFile[]
+  streamKind: () => StreamKind
+  playlistRequest: PlaylistRequest
+  refresh: () => Promise<unknown>
+  notify: (message: string) => void
+  onTime: (time: number, duration: number, previewing: boolean) => void
+  onPlay: () => void
+  onPause: () => void
+  onLoaded: () => void
+  onEnded: () => void
+}
+
+const QUALITY_ORDER: VideoQuality[] = ['2160p', '1080p', '720p', '480p']
+const SEEK_STEP_MIN = 10
+const SEEK_STEP_MAX = 120
+const SEEK_COMMIT_MS = 500
+const FAILED_MESSAGE =
+  'Видео не воспроизводится: не помогли ни смена качества, ни обновление ссылок, ни запасной способ. Проверьте интернет и попробуйте ещё раз.'
+
+export class PlaybackSession {
+  private readonly scope = new Scope()
+  readonly stream: HlsStream
+  playing = false
+  buffering = true
+  time: number
+  duration = 0
+  error = ''
+  seekPreview: number | null = null
+  fallback = false
+  seekStep = SEEK_STEP_MIN
+
+  private element: HTMLVideoElement | null = null
+  private resumeAt: number | null = null
+  private seekTimer: number | null = null
+  private wantsToPlay = true
+  private linksRefreshed = false
+  /** Survives the element's currentTime resetting during a source restart. */
+  private position: number
+  private readonly watchdog: StallWatchdog
+
+  constructor(private readonly options: PlaybackSessionOptions) {
+    this.time = options.startTime
+    this.position = options.startTime
+    this.resumeAt = options.startTime > 0 ? options.startTime : null
+    this.stream = new HlsStream(options.quality, options.playlistRequest)
+    makeAutoObservable<
+      this,
+      'options' | 'scope' | 'element' | 'resumeAt' | 'seekTimer' | 'wantsToPlay' | 'linksRefreshed' | 'position' | 'watchdog'
+    >(
+      this,
+      {
+        options: false,
+        scope: false,
+        stream: false,
+        element: false,
+        resumeAt: false,
+        seekTimer: false,
+        seekStep: false,
+        wantsToPlay: false,
+        linksRefreshed: false,
+        position: false,
+        watchdog: false,
+      },
+      { autoBind: true },
+    )
+    this.watchdog = new StallWatchdog({
+      element: () => this.element,
+      active: () => this.wantsToPlay && !this.error && this.seekPreview === null,
+      onStall: (kind) => this.recover(kind),
+    })
+    this.scope.defer(() => this.watchdog.dispose())
+    this.scope.defer(
+      reaction(
+        () => (this.usesManifest ? this.bestFile?.url.hls4 : undefined),
+        (url) => {
+          if (!url) return
+
+          this.stream.load(url, this.resumeAt ?? -1)
+          this.resumeAt = null
+        },
+        { fireImmediately: true },
+      ),
+    )
+    this.scope.defer(
+      reaction(
+        () => this.stream.failure,
+        (failure) => {
+          if (failure) this.recover(failure)
+        },
+      ),
+    )
+    this.scope.defer(this.stream.dispose)
+  }
+
+  get currentTime() {
+    return this.element?.currentTime
+  }
+
+  get isTrailer() {
+    return !!this.options.trailerUrl
+  }
+
+  get usesManifest() {
+    return !this.isTrailer && !this.fallback && this.options.streamKind() === 'hls4'
+  }
+
+  get files(): VideoFile[] {
+    return this.options
+      .files()
+      .slice()
+      .sort((a, b) => QUALITY_ORDER.indexOf(a.quality as VideoQuality) - QUALITY_ORDER.indexOf(b.quality as VideoQuality))
+  }
+
+  get bestFile(): VideoFile | undefined {
+    return this.files[0]
+  }
+
+  get directFile(): VideoFile | undefined {
+    const files = this.files
+
+    if (!files.length) return undefined
+
+    const preference = this.stream.quality
+
+    if (preference === 'max' || preference === 'auto') return files[0]
+
+    const wanted = QUALITY_ORDER.indexOf(preference)
+
+    return files.find((f) => QUALITY_ORDER.indexOf(f.quality as VideoQuality) >= wanted) ?? files[files.length - 1]
+  }
+
+  get src(): string | undefined {
+    if (this.options.trailerUrl) return this.options.trailerUrl
+    if (this.usesManifest) return undefined
+
+    const file = this.directFile
+
+    if (!file) return ''
+    if (this.fallback) return file.url.http || file.url.hls
+
+    const kind = this.options.streamKind()
+
+    return file.url[kind] || file.url.hls4 || file.url.http
+  }
+
+  get hasSource() {
+    return this.usesManifest ? !!this.bestFile : !!this.src
+  }
+
+  get currentQuality(): VideoQuality | undefined {
+    return this.usesManifest ? this.stream.variant?.quality : (this.directFile?.quality as VideoQuality | undefined)
+  }
+
+  get qualities(): VideoQuality[] {
+    return this.usesManifest ? this.stream.qualities : this.files.map((f) => f.quality as VideoQuality)
+  }
+
+  get hasQualityChoice() {
+    return this.qualities.length > 1
+  }
+
+  get shownTime() {
+    return this.seekPreview ?? this.time
+  }
+
+  get progress() {
+    return this.duration ? Math.min(100, (this.shownTime / this.duration) * 100) : 0
+  }
+
+  get remaining() {
+    return Math.max(0, this.duration - this.shownTime)
+  }
+
+  attach(element: HTMLVideoElement | null) {
+    if (this.element === element) return
+    if (this.element) this.unbind(this.element)
+
+    this.element = element
+    if (element) this.bind(element)
+    if (this.usesManifest) this.stream.attach(element)
+  }
+
+  private bind(el: HTMLVideoElement) {
+    el.addEventListener('timeupdate', this.onTimeUpdate)
+    el.addEventListener('durationchange', this.onDurationChange)
+    el.addEventListener('play', this.onPlay)
+    el.addEventListener('pause', this.onPause)
+    el.addEventListener('waiting', this.onWaiting)
+    el.addEventListener('playing', this.onPlaying)
+    el.addEventListener('ended', this.onEnded)
+    el.addEventListener('error', this.onError)
+    el.addEventListener('loadedmetadata', this.onLoaded)
+    el.addEventListener('seeking', this.onSeeking)
+  }
+
+  private unbind(el: HTMLVideoElement) {
+    el.removeEventListener('timeupdate', this.onTimeUpdate)
+    el.removeEventListener('durationchange', this.onDurationChange)
+    el.removeEventListener('play', this.onPlay)
+    el.removeEventListener('pause', this.onPause)
+    el.removeEventListener('waiting', this.onWaiting)
+    el.removeEventListener('playing', this.onPlaying)
+    el.removeEventListener('ended', this.onEnded)
+    el.removeEventListener('error', this.onError)
+    el.removeEventListener('loadedmetadata', this.onLoaded)
+    el.removeEventListener('seeking', this.onSeeking)
+  }
+
+  private onTimeUpdate() {
+    const el = this.element
+
+    if (!el) return
+
+    this.time = el.currentTime
+    if (el.currentTime > 0.5) this.position = el.currentTime
+
+    this.options.onTime(el.currentTime, this.duration || el.duration || 0, this.seekPreview !== null)
+  }
+
+  private onSeeking() {
+    if (this.element && this.element.currentTime > 0.5) this.position = this.element.currentTime
+  }
+
+  private onDurationChange() {
+    if (this.element?.duration) this.duration = this.element.duration
+  }
+
+  private onPlay() {
+    this.playing = true
+    this.buffering = false
+    this.options.onPlay()
+  }
+
+  private onPause() {
+    this.playing = false
+    this.options.onPause()
+  }
+
+  private onWaiting() {
+    this.buffering = true
+  }
+
+  private onPlaying() {
+    this.buffering = false
+  }
+
+  private onError() {
+    if (this.usesManifest) return // hls.js errors arrive via stream.failure
+    // MEDIA_ERR_ABORTED (src change, load()) is not a real failure.
+    if (this.element?.error?.code === MediaError.MEDIA_ERR_ABORTED) return
+
+    this.recover('network')
+  }
+
+  private onLoaded() {
+    const el = this.element
+
+    if (!el) return
+    if (this.resumeAt !== null && this.resumeAt > 0) {
+      el.currentTime = this.resumeAt
+      this.resumeAt = null
+    }
+
+    this.options.onLoaded()
+    void el.play().catch(() => {})
+  }
+
+  private onEnded() {
+    this.options.onEnded()
+  }
+
+  togglePlay(): 'play' | 'pause' | null {
+    const el = this.element
+
+    if (!el) return null
+    if (el.paused) void el.play().catch(() => {})
+    else el.pause()
+
+    this.wantsToPlay = !el.paused
+
+    return el.paused ? 'pause' : 'play'
+  }
+
+  pause() {
+    this.wantsToPlay = false
+    this.element?.pause()
+  }
+
+  seekToFraction(fraction: number): boolean {
+    const el = this.element
+
+    if (!el || !el.duration) return false
+
+    const target = Math.max(0, Math.min(1, fraction)) * el.duration
+
+    return this.seekBy(target - (this.seekPreview ?? el.currentTime))
+  }
+
+  seekBy(delta: number): boolean {
+    const el = this.element
+
+    if (!el) return false
+
+    const base = this.seekPreview ?? el.currentTime
+    const limit = this.duration || el.duration || 0
+
+    this.seekPreview = Math.max(0, Math.min(limit, base + delta))
+    if (this.seekTimer) clearTimeout(this.seekTimer)
+
+    this.seekTimer = window.setTimeout(this.commitSeek, SEEK_COMMIT_MS)
+    this.seekStep = Math.min(SEEK_STEP_MAX, this.seekStep + 5)
+
+    return true
+  }
+
+  private commitSeek() {
+    const el = this.element
+
+    if (el && this.seekPreview !== null) {
+      el.currentTime = this.seekPreview
+      // timeupdate can arrive only after buffering; keep the bar at the committed target meanwhile.
+      this.time = this.seekPreview
+    }
+
+    this.seekPreview = null
+    this.seekStep = SEEK_STEP_MIN
+  }
+
+  selectQuality(quality: QualityPreference) {
+    this.error = ''
+    if (!this.usesManifest) {
+      this.resumeAt = this.element?.currentTime ?? this.time
+      this.buffering = true
+    }
+
+    this.stream.setQuality(quality)
+  }
+
+  private recover(reason: StallKind | StreamFailure) {
+    if (this.error || this.isTrailer) return
+
+    const at = this.position
+    const network = reason === 'starved' || reason === 'network'
+
+    if (reason === 'starved' && this.usesManifest) {
+      const lower = this.stream.lowerQuality()
+
+      if (lower) {
+        this.options.notify(`Медленная сеть — переключаю на ${lower}`)
+        this.watchdog.reset()
+
+        return
+      }
+    }
+    if (network && !this.linksRefreshed) {
+      this.linksRefreshed = true
+      void this.refreshLinks(at)
+
+      return
+    }
+    if (!this.fallback && this.files.some((file) => file.url.http)) {
+      // With the stream kind set to MP4 the direct file is already playing: this is a plain restart, not a switch.
+      const alreadyDirect = !this.usesManifest && this.src === this.directFile?.url.http
+
+      this.options.notify(alreadyDirect ? 'Перезапускаю воспроизведение' : 'Переключаю на запасной способ воспроизведения')
+      this.stream.dispose()
+      this.resumeAt = at
+      this.fallback = true
+      this.buffering = true
+      this.watchdog.reset()
+
+      return
+    }
+
+    this.error = FAILED_MESSAGE
+    this.buffering = false
+    // Don't resume behind the error screen if the network comes back by itself; Retry continues.
+    this.wantsToPlay = false
+    this.element?.pause()
+  }
+
+  private async refreshLinks(at: number) {
+    this.buffering = true
+    this.watchdog.reset()
+    const before = this.usesManifest ? this.bestFile?.url.hls4 : this.src
+
+    this.resumeAt = at
+    await this.options.refresh()
+    runInAction(() => {
+      if (this.usesManifest) {
+        const url = this.bestFile?.url.hls4
+
+        if (url && url === before) this.stream.restart(url, at)
+
+        this.resumeAt = null
+      } else if (this.element && this.src === before && this.src) {
+        this.element.load()
+      }
+
+      this.watchdog.reset()
+    })
+  }
+
+  retry() {
+    const at = this.position
+
+    this.error = ''
+    this.wantsToPlay = true
+    this.linksRefreshed = false
+    this.fallback = false
+    this.resumeAt = at
+    this.buffering = true
+    this.watchdog.reset()
+    void this.options.refresh().then(() =>
+      runInAction(() => {
+        const url = this.bestFile?.url.hls4
+
+        if (this.usesManifest && url) this.stream.restart(url, at)
+        else this.element?.load()
+
+        this.watchdog.reset()
+      }),
+    )
+  }
+
+  dispose() {
+    if (this.element) this.unbind(this.element)
+    if (this.seekTimer) clearTimeout(this.seekTimer)
+
+    this.scope.dispose()
+  }
+}

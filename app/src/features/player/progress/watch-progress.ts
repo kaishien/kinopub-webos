@@ -1,0 +1,50 @@
+import type { ApiService } from '@/services/api/api.service'
+import type { Video } from '@/services/api/api.types'
+import type { AppQueryClient } from '@/services/query/query-client'
+import { itemQueryKey } from '@/services/query/item-query-key'
+
+const MARK_INTERVAL_MS = 15000
+
+interface WatchProgressOptions {
+  itemId: number
+  isTrailer: boolean
+  video: () => Video | undefined
+  season: () => number
+  time: () => number | undefined
+  api: Pick<ApiService, 'markTime' | 'toggleWatched'>
+  queryClient: Pick<AppQueryClient, 'invalidateQueries'>
+}
+
+export class WatchProgress {
+  private lastMarkAt = 0
+  private markedWatched = false
+
+  constructor(private readonly options: WatchProgressOptions) {}
+
+  markTime(force: boolean) {
+    const { video, time, isTrailer, itemId, season, api } = this.options
+    const current = video()
+    const at = time()
+
+    if (!current || at === undefined || isTrailer) return
+    if (!force && Date.now() - this.lastMarkAt < MARK_INTERVAL_MS) return
+
+    this.lastMarkAt = Date.now()
+    void api.markTime(itemId, at, current.number, season() || undefined).catch(() => {})
+  }
+
+  markWatched() {
+    const { video, isTrailer, itemId, season, api } = this.options
+    const current = video()
+
+    if (!current || isTrailer || this.markedWatched || current.watching.status === 1) return
+
+    this.markedWatched = true
+    void api.toggleWatched(itemId, current.number, season() || undefined).catch(() => {})
+  }
+
+  dispose() {
+    void this.options.queryClient.invalidateQueries({ queryKey: ['home', 'continue'] })
+    void this.options.queryClient.invalidateQueries({ queryKey: itemQueryKey(this.options.itemId) })
+  }
+}

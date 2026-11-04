@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { reaction } from 'mobx'
 import type { Item, Video, VideoFile, VideoQuality } from '@/services/api/api.types'
 import { RemoteKey } from '@/services/remote/remote.service'
 import type { Settings } from '@/services/settings/settings.service'
@@ -1435,6 +1436,52 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('dispose', () => {
+    it('releases the item query before invalidating its cache on exit', async () => {
+      const { vm, services } = await setup()
+      const requests = services.api.item.mock.calls.length
+
+      vm.dispose()
+      await settle()
+
+      expect(services.api.item).toHaveBeenCalledTimes(requests)
+    })
+
+    it('cancels a pending seek and HUD timers when leaving the screen', async () => {
+      const { vm, el } = await setup()
+
+      el.currentTime = 120
+      el.duration = 2400
+      vm.seekBy(60)
+      vm.togglePlay()
+      vm.dispose()
+      vi.advanceTimersByTime(30000)
+
+      expect(el.currentTime).toBe(120)
+      expect(vm.hudVisible).toBe(true)
+      expect(vm.flash).toBe('play')
+      expect(el.listenerCount()).toBe(0)
+    })
+
+    it('exposes reactive playback and HUD state through the screen API', async () => {
+      const { vm, el } = await setup()
+      const changed = vi.fn()
+      const stop = reaction(() => [vm.shownTime, vm.progress, vm.hudVisible, vm.panel], changed)
+
+      el.duration = 2400
+      el.fire('durationchange')
+      el.currentTime = 600
+      el.fire('timeupdate')
+      expect(changed).toHaveBeenLastCalledWith([600, 25, true, null], expect.anything(), expect.anything())
+
+      vm.openQuality()
+      expect(changed).toHaveBeenLastCalledWith([600, 25, true, 'quality'], expect.anything(), expect.anything())
+      vi.advanceTimersByTime(PANEL_MS)
+      expect(changed).toHaveBeenLastCalledWith([600, 25, false, null], expect.anything(), expect.anything())
+
+      stop()
+      vm.dispose()
+    })
+
     it('reports the position, releases the element, the stream and the remote, and stops timers', async () => {
       const { vm, el, hls, services, onKey, router } = await manifestPlaying()
       const invalidate = vi.spyOn(services.queryClient, 'invalidateQueries')
