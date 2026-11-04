@@ -1,0 +1,5 @@
+{
+  "id": "ru.vrnn.kinopub.proxy",
+  "description": "Kinopub API proxy",
+  "services": [{ "name": "ru.vrnn.kinopub.proxy" }]
+}

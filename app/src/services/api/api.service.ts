@@ -1,3 +1,5 @@
+import { DEFAULT_PROXY, validateProxySettings, type SocksProxySettings } from '@/services/proxy/proxy-settings'
+import { proxyRequest, ProxyTransportError } from '@/services/proxy/proxy-transport'
 import type {
   Country,
   Device,
@@ -72,11 +74,33 @@ export class ApiService {
   private hosts: string[] = [...API_HOSTS]
   private hostIndex = 0
   private accessToken: string | null = null
+  private proxy: SocksProxySettings = { ...DEFAULT_PROXY }
+  private transportController = new AbortController()
 
   onUnauthorized: (() => Promise<boolean>) | null = null
 
   setToken(token: string | null) {
     this.accessToken = token
+  }
+
+  setProxy(proxy: SocksProxySettings) {
+    validateProxySettings(proxy)
+    this.transportController.abort()
+    this.transportController = new AbortController()
+    this.proxy = { ...proxy, host: proxy.host.trim() }
+  }
+
+  async checkProxy(proxy: SocksProxySettings, signal?: AbortSignal): Promise<void> {
+    const probe = new ApiService()
+
+    probe.setPreferredHost(this.currentHost)
+    probe.setProxy({ ...proxy, enabled: true })
+    try {
+      await probe.request('/v1/user', {}, { auth: false, signal })
+    } catch (error) {
+      // A protected endpoint answers 401 when the proxy works, without sending the account token.
+      if (!(error instanceof ApiError && error.status === 401)) throw error
+    }
   }
 
   setPreferredHost(host: string | null) {
@@ -92,6 +116,8 @@ export class ApiService {
     const { method = 'GET', signal, auth = true, form } = options
     const query = { ...params, ...(auth && this.accessToken ? { access_token: this.accessToken } : {}) }
     const start = this.hostIndex
+    const transportSignal = this.transportController.signal
+    const proxy = this.proxy
     let lastError: unknown = null
 
     // An `abort` listener on an already-aborted signal never fires, so check up front or the request goes out anyway.
@@ -105,10 +131,17 @@ export class ApiService {
       const onOuterAbort = () => controller.abort()
 
       signal?.addEventListener('abort', onOuterAbort, { once: true })
+      transportSignal.addEventListener('abort', onOuterAbort, { once: true })
 
       try {
         const payload = form ? new URLSearchParams(Object.entries(form).map(([key, value]) => [key, String(value)])) : undefined
-        const response = await fetch(url, { method, signal: controller.signal, body: payload })
+        const response = proxy.enabled
+          ? await proxyRequest(url, method, payload?.toString(), proxy, controller.signal).then((r) => ({
+              status: r.status,
+              ok: r.status >= 200 && r.status < 300,
+              text: () => Promise.resolve(r.body),
+            }))
+          : await fetch(url, { method, signal: controller.signal, body: payload })
 
         this.hostIndex = index
         const text = await response.text()
@@ -126,16 +159,19 @@ export class ApiService {
         return body as T
       } catch (error) {
         if (error instanceof ApiError) throw error
+        if (transportSignal.aborted) throw new DOMException('Aborted', 'AbortError')
         if (signal?.aborted) throw error
+        if (error instanceof ProxyTransportError && !error.retryable) throw new ApiError(0, error.message)
 
         lastError = error
       } finally {
         clearTimeout(timer)
         signal?.removeEventListener('abort', onOuterAbort)
+        transportSignal.removeEventListener('abort', onOuterAbort)
       }
     }
 
-    throw new ApiError(0, 'Сервер не отвечает', lastError)
+    throw new ApiError(0, proxy.enabled ? 'Не удалось подключиться к API через прокси' : 'Сервер не отвечает', lastError)
   }
 
   private get<T>(path: string, params: Query = {}, signal?: AbortSignal) {

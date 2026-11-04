@@ -20,6 +20,8 @@ export type FakeApi = { [K in keyof ApiService]: ApiService[K] extends Fn ? Mock
 const API_METHODS = [
   'setToken',
   'setPreferredHost',
+  'setProxy',
+  'checkProxy',
   'request',
   'requestDeviceCode',
   'pollDeviceToken',

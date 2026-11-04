@@ -24,15 +24,16 @@ export class AuthService {
   private pollTimer: number | null = null
   private pairingController: AbortController | null = null
   private refreshing: Promise<boolean> | null = null
+  private initVersion = 0
 
   constructor(
     private readonly storage: StorageService,
     private readonly api: ApiService,
   ) {
     this.tokens = storage.get<Tokens | null>(STORAGE_KEY, null)
-    makeAutoObservable<this, 'tokens' | 'pollTimer' | 'pairingController' | 'refreshing'>(
+    makeAutoObservable<this, 'tokens' | 'pollTimer' | 'pairingController' | 'refreshing' | 'initVersion'>(
       this,
-      { tokens: false, pollTimer: false, pairingController: false, refreshing: false },
+      { tokens: false, pollTimer: false, pairingController: false, refreshing: false, initVersion: false },
       { autoBind: true },
     )
     api.setToken(this.tokens?.access ?? null)
@@ -40,6 +41,8 @@ export class AuthService {
   }
 
   async init() {
+    const version = ++this.initVersion
+
     if (!this.tokens) {
       await this.startPairing()
 
@@ -49,12 +52,15 @@ export class AuthService {
     try {
       const user = await this.api.user()
 
+      if (version !== this.initVersion) return
+
       runInAction(() => {
         this.user = user
         this.status = 'ready'
       })
       this.api.notifyDevice(DEVICE_TITLE, 'LG webOS', browserVersion()).catch(() => {})
     } catch (error) {
+      if (version !== this.initVersion) return
       if (error instanceof ApiError && error.isAuth) {
         this.logout()
 
@@ -70,6 +76,7 @@ export class AuthService {
 
   /** `message` is shown over the new code: a terminal poll error means the old code is dead, not that pairing is over. */
   async startPairing(message = '') {
+    ++this.initVersion
     this.stopPairing()
     this.status = 'pairing'
     this.pairingError = message
@@ -169,6 +176,7 @@ export class AuthService {
   }
 
   logout() {
+    ++this.initVersion
     this.tokens = null
     this.user = null
     this.api.setToken(null)

@@ -4,6 +4,7 @@ import { PageTitle } from '@/shared/ui/page-title'
 import { Page } from '@/shared/ui/page'
 import { useViewModel } from '@/shared/view-model/use-view-model'
 import { DeviceSettings } from './device-settings/device-settings'
+import { ProxySettings } from './proxy-settings/proxy-settings'
 import { Setting } from './setting/setting'
 import { SettingsScreenViewModel } from './settings-screen.view-model'
 import styles from './settings-screen.module.css'
@@ -53,9 +54,17 @@ export const SettingsScreen = observer(function SettingsScreen() {
         />
         <Setting name="Скрыть ряд «Продолжить» на главной" value={yesNo(v.hideContinueRow)} onPress={() => vm.toggle('hideContinueRow')} />
         <Setting name="Сервер API" description="Автоматически: первый отвечающий из списка" value={vm.hostLabel} onPress={vm.cycleHost} />
+        <Setting
+          focusKey="SET-proxy"
+          name="Прокси SOCKS5"
+          description="Для каталога и входа в аккаунт"
+          value={vm.proxyLabel}
+          onPress={vm.openProxy}
+        />
         <Setting name="Выйти из аккаунта" description="Понадобится заново ввести код устройства" value="" onPress={vm.logout} />
       </List>
       <div className={styles.settingsVersion}>Кинопаб TV {vm.version}</div>
+      {vm.proxyOpen && <ProxySettings onClose={vm.closeProxy} returnFocusKey="SET-proxy" />}
     </Page>
   )
 })

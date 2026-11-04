@@ -8,5 +8,5 @@ cp webos/appinfo.json webos/*.png dist/
 mkdir -p ../build
 rm -f ../build/*.ipk
 # --no-minify: Vite already minified; minifying again breaks the bundle
-ares-package --no-minify dist -o ../build
+ares-package --no-minify dist webos-service -o ../build
 echo "Пакет: $(ls ../build/*.ipk | head -1)"

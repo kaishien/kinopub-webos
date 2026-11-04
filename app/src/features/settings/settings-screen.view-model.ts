@@ -26,6 +26,8 @@ export const STREAM_OPTIONS: Option<StreamKind>[] = [
 ]
 
 export class SettingsScreenViewModel {
+  proxyOpen = false
+
   constructor(private readonly services: Services) {
     makeAutoObservable<this, 'services'>(this, { services: false }, { autoBind: true })
   }
@@ -58,6 +60,20 @@ export class SettingsScreenViewModel {
 
   get hostLabel() {
     return this.values.apiHost ? this.values.apiHost.replace(/^https?:\/\//, '') : 'Автоматически'
+  }
+
+  get proxyLabel() {
+    const proxy = this.values.proxy
+
+    return proxy.enabled ? `${proxy.host}:${proxy.port}` : 'Выключен'
+  }
+
+  openProxy() {
+    this.proxyOpen = true
+  }
+
+  closeProxy() {
+    this.proxyOpen = false
   }
 
   get version() {

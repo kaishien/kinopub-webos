@@ -1,0 +1,20 @@
+.description,
+.error {
+  font-size: 22px;
+  line-height: 1.4;
+  color: var(--mute);
+}
+
+.error {
+  color: var(--ember);
+}
+
+.field {
+  flex: none;
+}
+
+.label {
+  margin: 0 0 8px 8px;
+  font-size: 22px;
+  color: var(--mute);
+}

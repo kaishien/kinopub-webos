@@ -32,6 +32,28 @@ describe('AuthService', () => {
     vi.useFakeTimers()
   })
 
+  it('ignores an old initialization failure after reconnecting with new network settings', async () => {
+    const { api, auth, storage } = create(savedTokens)
+    let rejectOld!: (error: Error) => void
+
+    api.user.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectOld = reject
+        }),
+    )
+    const old = auth.init()
+
+    api.user.mockResolvedValue(user)
+    await auth.init()
+    rejectOld(new ApiError(401, 'expired'))
+    await old
+    expect(auth.status).toBe('ready')
+    expect(auth.user).toEqual(user)
+    expect(storage.get('tokens', null)).toEqual(savedTokens)
+    expect(api.requestDeviceCode).not.toHaveBeenCalled()
+  })
+
   describe('construction', () => {
     it('hands the saved token to the api and registers itself as the refresh hook', () => {
       const { api, auth } = create(savedTokens)

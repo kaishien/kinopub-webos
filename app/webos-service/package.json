@@ -1,0 +1,7 @@
+{
+  "name": "ru.vrnn.kinopub.proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SOCKS5 transport for Kinopub API requests",
+  "main": "service.js"
+}
