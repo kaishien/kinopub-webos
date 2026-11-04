@@ -1,5 +1,6 @@
 const CHECK_MS = 1000
 const STALL_MS = 12000
+const MAX_BUFFERING_MS = 45000
 const STARVED_BUFFER_S = 2
 
 /** starved: no data (network, quality too high); stuck: data is buffered but frames don't advance (decoder). */
@@ -14,6 +15,8 @@ export interface StallWatchdogOptions {
 /** Playback can hang without any error (browser silently waits for data or can't decode), so watch currentTime instead. */
 export class StallWatchdog {
   private lastTime = -1
+  private lastBufferEnd = -1
+  private stalledAt = performance.now()
   private lastProgressAt = performance.now()
   private readonly timer: number
 
@@ -23,6 +26,8 @@ export class StallWatchdog {
 
   reset() {
     this.lastTime = -1
+    this.lastBufferEnd = -1
+    this.stalledAt = performance.now()
     this.lastProgressAt = performance.now()
   }
 
@@ -41,14 +46,34 @@ export class StallWatchdog {
     if (Math.abs(el.currentTime - this.lastTime) > 0.05) {
       this.lastTime = el.currentTime
       this.lastProgressAt = performance.now()
+      this.stalledAt = this.lastProgressAt
+      this.lastBufferEnd = usefulBufferEnd(el)
 
       return
     }
-    if (performance.now() - this.lastProgressAt < STALL_MS) return
+
+    const kind = classify(el)
+    const end = usefulBufferEnd(el)
+    const now = performance.now()
+
+    // Downloading another part of the file cannot complete this seek. Only count data at the target.
+    if ((el.seeking || kind === 'starved') && end > this.lastBufferEnd + 0.05) this.lastProgressAt = now
+
+    this.lastBufferEnd = end
+
+    if (now - this.lastProgressAt < STALL_MS && now - this.stalledAt < MAX_BUFFERING_MS) return
 
     this.reset()
-    this.options.onStall(classify(el))
+    this.options.onStall(kind)
   }
+}
+
+function usefulBufferEnd(el: HTMLVideoElement): number {
+  for (let i = 0; i < el.buffered.length; i++) {
+    if (el.buffered.start(i) <= el.currentTime + 0.5 && el.buffered.end(i) >= el.currentTime) return el.buffered.end(i)
+  }
+
+  return el.currentTime
 }
 
 /** Data buffered ahead (contiguous or past a gap) but frames stuck means it isn't decodable; unsupported audio tracks looked like this. */

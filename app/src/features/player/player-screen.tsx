@@ -74,10 +74,19 @@ const PlayerContent = observer(function PlayerContent() {
   }, [vm.nextUp.visible, vm.hudVisible, vm.hudTarget, vm.hasSource, vm.error, vm.panel])
 
   return (
-    <div className={cx(shell.player, (vm.hudVisible || vm.nextUp.visible) && styles.hudOpen)} onMouseMove={vm.onPointerMove}>
+    <div className={shell.player} onMouseMove={vm.onPointerMove}>
       {vm.hasSource && (
         // Fallback needs a fresh element: the old one is bound to hls.js's MediaSource.
-        <video key={vm.fallback ? 'file' : 'stream'} ref={vm.attach} src={vm.src} autoPlay playsInline crossOrigin="anonymous">
+        <video
+          key={vm.fallback ? 'file' : 'stream'}
+          ref={vm.attach}
+          src={vm.src}
+          data-subtitle-size={vm.subtitleSettings.size}
+          data-subtitle-background={vm.subtitleSettings.background}
+          autoPlay
+          playsInline
+          crossOrigin="anonymous"
+        >
           {vm.subtitles.url && (
             <track kind="subtitles" src={vm.subtitles.url} srcLang={vm.subtitles.lang} label={vm.subtitles.label} default />
           )}
@@ -150,7 +159,7 @@ const PlayerContent = observer(function PlayerContent() {
       {vm.nextUp.visible && vm.next && <NextUpCard nextUp={vm.nextUp} next={vm.next} onExit={vm.exit} />}
       {vm.pauseScreen && <PauseScreen vm={vm} />}
       {vm.panel === 'episodes' && <EpisodesPanel player={vm} />}
-      {(vm.panel === 'tracks' || vm.panel === 'quality') && <PlayerPanel vm={vm} />}
+      {(vm.panel === 'tracks' || vm.panel === 'quality' || vm.panel === 'subtitle-settings') && <PlayerPanel vm={vm} />}
     </div>
   )
 })

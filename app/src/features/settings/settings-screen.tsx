@@ -42,7 +42,7 @@ export const SettingsScreen = observer(function SettingsScreen() {
         />
         <Setting
           name="Автозапуск следующей серии"
-          description="На титрах начинается отсчёт, затем включается следующая серия"
+          description="После окончания серии"
           value={yesNo(v.autoplayNext)}
           onPress={() => vm.toggle('autoplayNext')}
         />

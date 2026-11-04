@@ -7,7 +7,6 @@ import { episodeLabel, splitTitle } from '@/shared/lib/format'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { link } from '@/app/routes'
 import { itemQueryKey } from '@/services/query/item-query-key'
-import { resumePoint } from '@/shared/lib/resume-point'
 import { NextUp } from './next-up/next-up'
 import { PlaybackSession } from './playback/playback-session'
 import { PlayerHud, HUD_MS, PANEL_MS, type HudTarget, type PlayerPanelKind } from './hud/player-hud'
@@ -45,7 +44,7 @@ export class PlayerScreenViewModel {
     private readonly services: Services,
     readonly params: PlayerParams,
   ) {
-    const { api, queryClient, remote, settings, ui, trackMemory } = services
+    const { api, queryClient, remote, settings, ui, trackMemory, storage, playbackProgress } = services
 
     this.item = new Query<Item>({
       queryClient,
@@ -98,6 +97,7 @@ export class PlayerScreenViewModel {
       usesManifest: () => this.playback.usesManifest,
       stream: this.playback.stream,
       memory: trackMemory,
+      storage,
       subtitlesByDefault: () => settings.values.subtitlesByDefault,
       ui,
       onSelect: () => this.hud.show(PANEL_MS),
@@ -109,6 +109,7 @@ export class PlayerScreenViewModel {
       video: () => this.video,
       season: () => this.season,
       time: () => this.playback.currentTime,
+      progress: playbackProgress,
       api,
       queryClient,
     })
@@ -233,6 +234,10 @@ export class PlayerScreenViewModel {
 
   get pauseScreen() {
     return this.hud.pauseScreen
+  }
+
+  get subtitleSettings() {
+    return this.tracks.preferences
   }
 
   get subtitles() {
@@ -384,6 +389,7 @@ export class PlayerScreenViewModel {
   }
 
   attach(element: HTMLVideoElement | null) {
+    this.tracks.attach(element)
     this.playback.attach(element)
   }
 
@@ -455,6 +461,10 @@ export class PlayerScreenViewModel {
     this.openPanel('tracks')
   }
 
+  openSubtitleSettings() {
+    this.openPanel('subtitle-settings')
+  }
+
   openQuality() {
     this.openPanel('quality')
   }
@@ -466,7 +476,9 @@ export class PlayerScreenViewModel {
       return
     }
 
-    void this.services.router.replace(link.player(this.params.itemId, video.id, { t: resumePoint(video) }))
+    void this.services.router.replace(
+      link.player(this.params.itemId, video.id, { t: this.services.playbackProgress.resume(this.params.itemId, video) }),
+    )
   }
 
   playNext(auto = false) {

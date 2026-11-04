@@ -377,6 +377,15 @@ describe('HlsStream', () => {
   })
 
   describe('subtitle tracks', () => {
+    it('notifies native cue consumers after subtitle fragments have been appended', () => {
+      const { stream, hls } = playing('auto', [1080])
+      const before = stream.subtitleCueRevision
+
+      hls.emit(FakeEvents.SUBTITLE_FRAG_PROCESSED, { success: true })
+      expect(stream.subtitleCueRevision).toBe(before + 1)
+      stream.dispose()
+    })
+
     it('lists in-stream subtitles and recognises forced ones by flag or name', () => {
       const { stream, hls } = playing('auto')
 

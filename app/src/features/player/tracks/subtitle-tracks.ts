@@ -10,23 +10,28 @@ export interface SubtitleKind {
 
 const PRIORITY = ['rus', 'eng', 'ukr']
 
-/** Kinopub external subtitles are SRT: convert to VTT for <track>. */
 export class SubtitleTracks {
   selected = -1
   url = ''
   label = ''
   lang = ''
   private objectUrl = ''
+  private request: AbortController | null = null
+  private generation = 0
+  private disposed = false
 
   constructor(private readonly ui: UiService) {
-    makeAutoObservable<this, 'objectUrl' | 'ui'>(this, { objectUrl: false, ui: false }, { autoBind: true })
+    makeAutoObservable<this, 'objectUrl' | 'ui' | 'request' | 'generation' | 'disposed'>(
+      this,
+      { objectUrl: false, ui: false, request: false, generation: false, disposed: false },
+      { autoBind: true },
+    )
   }
 
   static label(track: SubtitleKind) {
     return `${languageName(track.lang)}${track.forced ? ' · только надписи' : ''}`
   }
 
-  /** Same across episodes of a series even though the URLs differ. */
   static key(track: SubtitleKind) {
     return `${track.lang}${track.forced ? ':forced' : ''}`
   }
@@ -40,28 +45,44 @@ export class SubtitleTracks {
   }
 
   async select(tracks: SubtitleTrack[], index: number) {
-    this.selected = index
+    if (this.disposed) return
+
+    this.request?.abort()
+    const generation = ++this.generation
+    const track = tracks[index]
+
+    this.selected = track ? index : -1
     this.revoke()
-    if (index < 0) {
-      this.url = ''
+    this.url = ''
+    if (!track) return
 
-      return
-    }
+    const request = new AbortController()
 
+    this.request = request
     try {
-      const vtt = await toVtt(tracks[index].url)
+      const vtt = await toVtt(track.url, request.signal)
+
+      if (this.disposed || generation !== this.generation) {
+        URL.revokeObjectURL(vtt)
+
+        return
+      }
 
       runInAction(() => {
         this.objectUrl = vtt
         this.url = vtt
-        this.label = SubtitleTracks.label(tracks[index])
-        this.lang = tracks[index].lang
+        this.label = SubtitleTracks.label(track)
+        this.lang = track.lang
       })
     } catch {
+      if (this.disposed || generation !== this.generation || request.signal.aborted) return
+
       this.ui.showToast('Субтитры не загрузились')
       runInAction(() => {
         this.selected = -1
       })
+    } finally {
+      if (generation === this.generation) this.request = null
     }
   }
 
@@ -72,7 +93,13 @@ export class SubtitleTracks {
   }
 
   dispose() {
+    this.disposed = true
+    this.generation++
+    this.request?.abort()
+    this.request = null
     this.revoke()
+    this.url = ''
+    this.selected = -1
   }
 }
 
@@ -82,8 +109,12 @@ function rank(track: SubtitleKind) {
   return (priority < 0 ? PRIORITY.length : priority) * 2 + (track.forced ? 1 : 0)
 }
 
-async function toVtt(url: string): Promise<string> {
-  const text = await (await fetch(url)).text()
+async function toVtt(url: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(url, { signal })
+
+  if (!response.ok) throw new Error('Subtitle request failed')
+
+  const text = await response.text()
   const vtt = text.startsWith('WEBVTT') ? text : `WEBVTT\n\n${text.replace(/\r/g, '').replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')}`
 
   return URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }))

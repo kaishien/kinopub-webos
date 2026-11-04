@@ -18,6 +18,7 @@
   display: flex;
   gap: 120px;
   max-height: 820px;
+  animation: page-in 180ms var(--ease);
 }
 
 .player-panel-column {
@@ -45,4 +46,48 @@
 
 .player-panel-list::-webkit-scrollbar {
   display: none;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: 56px;
+  margin-bottom: 24px;
+}
+
+.heading h2 {
+  margin-bottom: 0;
+}
+
+.settings-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  color: var(--paper);
+  flex: none;
+}
+
+.settings-button svg {
+  width: 30px;
+  height: 30px;
+}
+
+.settings-button:global(.is-focused) {
+  background: var(--amber);
+  color: var(--amber-ink);
 }

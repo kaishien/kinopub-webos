@@ -2,10 +2,10 @@ import { makeAutoObservable } from 'mobx'
 import { RemoteKey, RemoteService } from '@/services/remote/remote.service'
 import type { NextUp } from '../next-up/next-up'
 
-export type PlayerPanelKind = 'tracks' | 'quality' | 'episodes'
+export type PlayerPanelKind = 'tracks' | 'quality' | 'episodes' | 'subtitle-settings'
 export type PlayerPanel = null | PlayerPanelKind
 /** What gets focus when the HUD appears: the progress bar, or the button whose panel was just closed. */
-export type HudTarget = 'bar' | PlayerPanelKind
+export type HudTarget = 'bar' | Exclude<PlayerPanelKind, 'subtitle-settings'>
 
 export const HUD_MS = 4000
 export const PANEL_MS = 30000
@@ -66,6 +66,12 @@ export class PlayerHud {
   /** Focus returns to the button that opened the panel. */
   closePanel() {
     const panel = this.panel
+
+    if (panel === 'subtitle-settings') {
+      this.openPanel('tracks')
+
+      return
+    }
 
     this.panel = null
     this.show(HUD_MS, panel ?? undefined)

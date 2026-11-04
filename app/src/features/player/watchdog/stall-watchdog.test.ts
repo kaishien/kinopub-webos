@@ -4,6 +4,7 @@ import { StallWatchdog, type StallKind } from './stall-watchdog'
 interface FakeElement {
   currentTime: number
   ended: boolean
+  seeking: boolean
   ranges: Array<[number, number]>
   buffered: TimeRanges
 }
@@ -12,6 +13,7 @@ function fakeElement(): FakeElement {
   const el: FakeElement = {
     currentTime: 0,
     ended: false,
+    seeking: false,
     ranges: [],
     buffered: {
       get length() {
@@ -70,6 +72,65 @@ describe('StallWatchdog', () => {
     vi.advanceTimersByTime(1000)
     expect(onStall).toHaveBeenCalledTimes(1)
     expect(onStall).toHaveBeenCalledWith('starved')
+  })
+
+  it('allows a seek to keep buffering while useful data arrives, then detects a stopped download', () => {
+    const { el, onStall } = setup()
+
+    el.currentTime = 100
+    el.seeking = true
+    el.ranges = [[99, 100]]
+    vi.advanceTimersByTime(1000)
+    for (let i = 1; i <= 5; i++) {
+      el.ranges = [[99, 100 + i]]
+      vi.advanceTimersByTime(5000)
+      expect(onStall).not.toHaveBeenCalled()
+    }
+
+    vi.advanceTimersByTime(STALL_MS)
+    expect(onStall).toHaveBeenCalledOnce()
+  })
+
+  it('bounds the wait even if a stalled seek keeps receiving data', () => {
+    const { el, onStall } = setup()
+
+    el.currentTime = 100
+    el.seeking = true
+    vi.advanceTimersByTime(1000)
+    for (let i = 1; i <= 45; i++) {
+      el.ranges = [[99, 100 + i]]
+      vi.advanceTimersByTime(1000)
+    }
+
+    expect(onStall).toHaveBeenCalledOnce()
+  })
+
+  it('does not let unrelated future buffering hide a stalled seek', () => {
+    const { el, onStall } = setup()
+
+    el.currentTime = 100
+    el.seeking = true
+    vi.advanceTimersByTime(1000)
+    for (let i = 1; i <= 12; i++) {
+      el.ranges = [[1000, 1000 + i]]
+      vi.advanceTimersByTime(1000)
+    }
+
+    expect(onStall).toHaveBeenCalledOnce()
+  })
+
+  it('still detects decoder stalls with sufficient, growing buffer outside a seek', () => {
+    const { el, onStall } = setup()
+
+    el.currentTime = 100
+    el.ranges = [[99, 130]]
+    vi.advanceTimersByTime(1000)
+    for (let i = 1; i <= 12; i++) {
+      el.ranges = [[99, 130 + i]]
+      vi.advanceTimersByTime(1000)
+    }
+
+    expect(onStall).toHaveBeenCalledWith('stuck')
   })
 
   it('treats a tiny buffer ahead as starvation too', () => {

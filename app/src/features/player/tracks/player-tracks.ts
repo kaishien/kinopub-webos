@@ -1,6 +1,8 @@
 import { makeAutoObservable, reaction } from 'mobx'
 import type { Video } from '@/services/api/api.types'
 import type { TrackMemoryService } from '@/services/track-memory/track-memory.service'
+import type { StorageService } from '@/services/storage/storage.service'
+import { SubtitlePreferences } from './subtitle-preferences'
 import type { UiService } from '@/services/ui/ui.service'
 import type { HlsStream, StreamAudio } from '@/shared/lib/hls-stream/hls-stream'
 import { Scope } from '@/shared/view-model/use-view-model'
@@ -22,18 +24,26 @@ export interface PlayerTracksOptions {
   memory: TrackMemoryService
   subtitlesByDefault: () => boolean
   ui: UiService
+  storage: StorageService
   onSelect: () => void
 }
 
 export class PlayerTracks {
   readonly subtitles: SubtitleTracks
+  readonly preferences: SubtitlePreferences
   private readonly scope = new Scope()
 
   constructor(private readonly options: PlayerTracksOptions) {
     this.subtitles = new SubtitleTracks(options.ui)
-    makeAutoObservable<this, 'options' | 'scope'>(this, { options: false, scope: false, subtitles: false }, { autoBind: true })
+    this.preferences = new SubtitlePreferences(options.storage, options.onSelect)
+    makeAutoObservable<this, 'options' | 'scope'>(
+      this,
+      { options: false, scope: false, subtitles: false, preferences: false },
+      { autoBind: true },
+    )
     this.scope.defer(reaction(() => options.stream.audios, this.applyRememberedAudio))
     this.scope.defer(reaction(() => options.stream.subtitles, this.onStreamSubtitles))
+    this.scope.defer(reaction(() => options.stream.subtitleCueRevision, this.preferences.sync))
   }
 
   get hasAudioChoice() {
@@ -128,6 +138,10 @@ export class PlayerTracks {
     this.options.onSelect()
   }
 
+  attach(element: HTMLVideoElement | null) {
+    this.preferences.attach(element)
+  }
+
   onLoaded() {
     this.applyRememberedSubtitles()
   }
@@ -135,6 +149,7 @@ export class PlayerTracks {
   dispose() {
     this.scope.dispose()
     this.subtitles.dispose()
+    this.preferences.dispose()
   }
 
   private applyRememberedSubtitles() {

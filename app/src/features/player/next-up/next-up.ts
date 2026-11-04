@@ -1,6 +1,6 @@
 import { makeAutoObservable } from 'mobx'
 
-/** Kinopub has no credits markers, so assume credits start this many seconds before the end. */
+/** Kinopub has no credits markers: offer the next episode near the end without cutting the current one short. */
 const CREDITS_S = 30
 const MIN_DURATION_S = 300
 /** Seeking back this far before the credits zone re-arms a dismissed card. */
@@ -50,7 +50,7 @@ export class NextUp {
 
   onEnded(): boolean {
     if (!this.options.hasNext()) return false
-    if (this.phase !== 'still-watching') this.show('ended')
+    if (this.phase !== 'ended' && this.phase !== 'still-watching') this.show('ended')
 
     return true
   }
@@ -71,7 +71,7 @@ export class NextUp {
 
   private show(phase: 'credits' | 'ended') {
     this.phase = phase
-    if (this.options.autoplay()) this.start()
+    if (phase === 'ended' && this.options.autoplay()) this.start()
     else this.stop()
   }
 

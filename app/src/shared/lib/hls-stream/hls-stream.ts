@@ -61,6 +61,7 @@ export class HlsStream {
   audioId = -1
   subtitles: StreamSubtitle[] = []
   subtitleId = -1
+  subtitleCueRevision = 0
   failure: StreamFailure | null = null
 
   private hls: Hls | null = null
@@ -201,6 +202,7 @@ export class HlsStream {
     hls.on(Events.SUBTITLE_TRACK_SWITCH, (_: Events.SUBTITLE_TRACK_SWITCH, data: SubtitleTrackSwitchData) =>
       this.onSubtitleSwitched(data.id),
     )
+    hls.on(Events.SUBTITLE_FRAG_PROCESSED, this.onSubtitleCues)
     hls.on(Events.ERROR, (_: Events.ERROR, data: ErrorData) => this.onError(data))
     hls.attachMedia(element)
     hls.loadSource(url)
@@ -235,6 +237,10 @@ export class HlsStream {
   private onSubtitleTracks(tracks: MediaPlaylist[]) {
     this.subtitles = tracks.map(toSubtitle)
     this.setSubtitle(this.subtitles.some((track) => track.id === this.subtitleId) ? this.subtitleId : -1)
+  }
+
+  private onSubtitleCues() {
+    this.subtitleCueRevision++
   }
 
   private onSubtitleSwitched(id: number) {

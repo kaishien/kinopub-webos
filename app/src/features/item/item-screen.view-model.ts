@@ -5,12 +5,10 @@ import type { Services } from '@/services/services'
 import { episodeLabel, formatDuration, splitTitle, widePosterUrl } from '@/shared/lib/format'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { link } from '@/app/routes'
-import { itemQueryKey } from '@/services/query/item-query-key'
-import { resumePoint } from '@/shared/lib/resume-point'
+import { ITEM_STALE_MS, itemQueryKey } from '@/services/query/item-query-key'
 import { findPhoto, type PersonPhoto } from '@/services/people-photos/people-photos.service'
 import type { PersonEntry } from './people/people'
 
-/** Credits can list nearly a hundred actors; only the leading ones fit on screen. */
 const PEOPLE_CAST_LIMIT = 15
 const PHOTOS_CACHE_MS = 60 * 60 * 1000
 
@@ -73,9 +71,11 @@ export class ItemScreenViewModel {
       abortSignal: this.scope.signal,
       queryKey: itemQueryKey(id),
       queryFn: ({ signal }) => api.item(id, signal),
-      staleTime: 0,
+      staleTime: ITEM_STALE_MS,
       onDone: (item) => this.selectSeasonForNext(item),
     })
+    if (this.item.data) this.selectSeasonForNext(this.item.data)
+
     // After `item` exists: `data` reads it, and a computed that threw once stays thrown while observed.
     this.scope.defer(reaction(() => this.data?.trailer?.url ?? '', ui.setTrailer, { fireImmediately: true }))
     this.scope.defer(ui.clearTrailer)
@@ -87,7 +87,6 @@ export class ItemScreenViewModel {
       queryFn: ({ signal }) => api.similar(id, signal),
     })
 
-    // Photos are extra: they load after the page, and the cards show initials until then or on failure.
     this.photos = new Query({
       queryClient,
       abortSignal: this.scope.signal,
@@ -98,7 +97,6 @@ export class ItemScreenViewModel {
       retry: 1,
     })
 
-    // enableOnDemand defers the bookmark folders request until first read (the sheet is opened).
     this.folders = new Query<BookmarkFolder[]>({
       queryClient,
       abortSignal: this.scope.signal,
@@ -162,7 +160,6 @@ export class ItemScreenViewModel {
         this.newFolderOpen = false
         this.folders.setData((folders) => [...(folders ?? []), folder])
         void queryClient.invalidateQueries({ queryKey: ['bookmarks'] })
-        // The viewer came here to file this item: a fresh folder with it inside saves the second step.
         this.toggleBookmark.mutate(folder).catch(() => {})
       },
       onError: (error) => ui.showToast(error.message),
@@ -171,7 +168,7 @@ export class ItemScreenViewModel {
     this.clearHistory = new Mutation<unknown, void>({
       queryClient,
       abortSignal: this.scope.signal,
-      mutationFn: () => api.clearHistory(id),
+      mutationFn: () => services.playbackProgress.discard(id, (signal) => api.clearHistory(id, signal)),
       onSuccess: () => {
         ui.showToast('Убрано из «Я смотрю»')
         void this.item.refetch()
@@ -218,7 +215,8 @@ export class ItemScreenViewModel {
     if (item.seasons?.length) {
       for (const season of item.seasons) {
         for (const episode of season.episodes)
-          if (episode.watched !== 1) return { video: episode, season: season.number, resumeFrom: resumePoint(episode) }
+          if (episode.watched !== 1)
+            return { video: episode, season: season.number, resumeFrom: this.services.playbackProgress.resume(this.id, episode) }
       }
 
       const last = item.seasons[item.seasons.length - 1]
@@ -229,7 +227,7 @@ export class ItemScreenViewModel {
 
     const video = item.videos?.find((v) => v.watched !== 1) ?? item.videos?.[0]
 
-    return video ? { video, season: 0, resumeFrom: resumePoint(video) } : null
+    return video ? { video, season: 0, resumeFrom: this.services.playbackProgress.resume(this.id, video) } : null
   }
 
   get playLabel(): string {
@@ -296,7 +294,11 @@ export class ItemScreenViewModel {
 
   /** Stable handler for episode cards: a per-render closure would re-render every card on any screen change. */
   playEpisode(video: Video, season: number) {
-    this.play({ video, season, resumeFrom: video.watched !== 1 ? (video.watching?.time ?? 0) : 0 })
+    this.play({
+      video,
+      season,
+      resumeFrom: this.services.playbackProgress.resume(this.id, video, video.watched !== 1 ? (video.watching?.time ?? 0) : 0),
+    })
   }
 
   play(target: PlayTarget, fromStart = false) {

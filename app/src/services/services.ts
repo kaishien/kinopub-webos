@@ -5,6 +5,9 @@ import { FocusMemoryService } from './focus-memory/focus-memory.service'
 import { ImageService } from './images/image.service'
 import { PeoplePhotosService } from './people-photos/people-photos.service'
 import { createQueryClient, type AppQueryClient } from './query/query-client'
+import { ItemPrefetch } from './query/item-prefetch'
+import { updateItemProgress } from './query/update-item-progress'
+import { PlaybackProgressService } from './playback-progress/playback-progress.service'
 import { RemoteService } from './remote/remote.service'
 import { RouterService } from './router/router.service'
 import { SettingsService } from './settings/settings.service'
@@ -25,6 +28,8 @@ export interface Services {
   images: ImageService
   peoplePhotos: PeoplePhotosService
   trackMemory: TrackMemoryService
+  playbackProgress: PlaybackProgressService
+  itemPrefetch: Pick<ItemPrefetch, 'dispose'>
 }
 
 export function createServices(): Services {
@@ -32,20 +37,26 @@ export function createServices(): Services {
   const api = new ApiService()
   const settings = new SettingsService(storage, api)
   const auth = new AuthService(storage, api)
+  const queryClient = createQueryClient()
+  const ui = new UiService()
 
   return {
     storage,
     api,
-    queryClient: createQueryClient(),
+    queryClient,
     settings,
     auth,
     router: new RouterService(),
     remote: new RemoteService(),
-    ui: new UiService(),
+    ui,
+    itemPrefetch: new ItemPrefetch(api, queryClient, ui),
     focusMemory: new FocusMemoryService(),
     images: new ImageService(),
     peoplePhotos: new PeoplePhotosService(),
     trackMemory: new TrackMemoryService(storage),
+    playbackProgress: new PlaybackProgressService(storage, api, auth, (itemId, videoId, time) =>
+      updateItemProgress(queryClient, itemId, videoId, time),
+    ),
   }
 }
 

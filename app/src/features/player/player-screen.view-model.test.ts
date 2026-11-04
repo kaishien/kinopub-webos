@@ -88,6 +88,7 @@ interface FakeVideoElement {
   currentTime: number
   duration: number
   paused: boolean
+  readyState: number
   ended: boolean
   error: { code: number } | null
   src: string
@@ -107,6 +108,7 @@ function fakeVideoElement(): FakeVideoElement {
     currentTime: 0,
     duration: 0,
     paused: true,
+    readyState: 4,
     ended: false,
     error: null,
     src: '',
@@ -324,6 +326,85 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('resume', () => {
+    it('does not save a transient zero while the initial resume is still loading', async () => {
+      const { vm, services, el } = await setup({ startTime: 587 })
+
+      services.playbackProgress.record(ITEM_ID, vm.video!, 587, 1, false)
+      el.readyState = 0
+      el.currentTime = 0
+      el.fire('timeupdate')
+      el.fire('pause')
+      vm.dispose()
+
+      expect(services.playbackProgress.resume(ITEM_ID, vm.video!)).toBe(587)
+      expect(services.api.markTime).not.toHaveBeenCalled()
+    })
+
+    it('saves an explicit rewind to zero during loading and keeps it through a link refresh', async () => {
+      const { vm, services, el } = await setup({ startTime: 587 })
+
+      el.currentTime = 587
+      el.duration = 2400
+      el.fire('timeupdate')
+      await settle()
+      el.readyState = 0
+      vm.seekBy(-587)
+      vi.advanceTimersByTime(500)
+      el.fire('timeupdate')
+
+      expect(services.playbackProgress.resume(ITEM_ID, vm.video!)).toBe(0)
+      expect(services.storage.get<Array<{ time: number }>>('playback-progress', [])[0].time).toBe(0)
+
+      const initial = FakeHls.last
+      const fresh = structuredClone(SERIAL)
+      const target = fresh.seasons![0].episodes.find((episode) => episode.id === 102)!
+
+      for (const entry of target.files) entry.url.hls4 += '?fresh=zero'
+      services.queryClient.setQueryData(['item', ITEM_ID], fresh)
+      await settle()
+
+      expect(FakeHls.last).not.toBe(initial)
+      expect(FakeHls.last.config.startPosition).toBe(0)
+      vm.dispose()
+    })
+
+    it.each([null, 930])('keeps the resume position when cached links refresh (playing position: %s)', async (playingAt) => {
+      const services = fakeServices()
+      let resolve!: (item: Item) => void
+
+      services.queryClient.setQueryData(['item', ITEM_ID], SERIAL)
+      await services.queryClient.invalidateQueries({ queryKey: ['item', ITEM_ID] })
+      services.api.item.mockImplementation(
+        () =>
+          new Promise((done) => {
+            resolve = done
+          }),
+      )
+      const vm = new PlayerScreenViewModel(services, { itemId: ITEM_ID, videoId: 102, startTime: 587 })
+      const el = fakeVideoElement()
+
+      vm.attach(el as unknown as HTMLVideoElement)
+      expect(FakeHls.last.config.startPosition).toBe(587)
+      const initial = FakeHls.last
+
+      if (playingAt !== null) {
+        el.currentTime = playingAt
+        el.fire('timeupdate')
+      }
+
+      const fresh = structuredClone(SERIAL)
+      const target = fresh.seasons![0].episodes.find((episode) => episode.id === 102)!
+
+      for (const entry of target.files) entry.url.hls4 += '?fresh=1'
+      resolve(fresh)
+      await settle()
+
+      expect(FakeHls.last).not.toBe(initial)
+      expect(FakeHls.last.config.startPosition).toBe(playingAt ?? 587)
+      expect(FakeHls.last.loadSource).toHaveBeenCalledWith(expect.stringContaining('?fresh=1'))
+      vm.dispose()
+    })
+
     it('seeks to the start time once metadata is loaded and starts playback', async () => {
       const { el } = await setup({ startTime: 500 }, { settings: { stream: 'http' } })
 
@@ -920,7 +1001,7 @@ describe('PlayerScreenViewModel', () => {
       expect(router.replace).not.toHaveBeenCalled()
     })
 
-    it('shows the next-up card in the credits, hides the HUD and advances when the countdown ends', async () => {
+    it('offers the next episode near the end but starts the automatic countdown only after ended', async () => {
       const { vm, el, router, services } = await setup({ videoId: 102 })
 
       el.duration = 2400
@@ -931,6 +1012,11 @@ describe('PlayerScreenViewModel', () => {
       expect(vm.nextUp.phase).toBe('credits')
       expect(vm.hudVisible).toBe(false)
 
+      vi.advanceTimersByTime(10000)
+      expect(services.api.toggleWatched).not.toHaveBeenCalled()
+      expect(router.replace).not.toHaveBeenCalled()
+
+      el.fire('ended')
       vi.advanceTimersByTime(10000)
 
       expect(services.api.toggleWatched).toHaveBeenCalledWith(ITEM_ID, 2, 1)
@@ -970,11 +1056,12 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 100
       el.fire('timeupdate')
       expect(services.api.markTime).toHaveBeenCalledTimes(1)
-      expect(services.api.markTime).toHaveBeenCalledWith(ITEM_ID, 100, 2, 1)
+      expect(services.api.markTime).toHaveBeenCalledWith(ITEM_ID, 100, 2, 1, expect.any(AbortSignal))
 
+      await settle()
       el.currentTime = 105
       el.fire('timeupdate')
-      vi.advanceTimersByTime(MARK_INTERVAL_MS - 1000)
+      await vi.advanceTimersByTimeAsync(MARK_INTERVAL_MS - 1000)
       el.fire('timeupdate')
       expect(services.api.markTime).toHaveBeenCalledTimes(1)
 
@@ -982,11 +1069,12 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 115
       el.fire('timeupdate')
       expect(services.api.markTime).toHaveBeenCalledTimes(2)
+      await settle()
 
       el.currentTime = 116
       el.fire('pause')
       expect(services.api.markTime).toHaveBeenCalledTimes(3)
-      expect(services.api.markTime).toHaveBeenLastCalledWith(ITEM_ID, 116, 2, 1)
+      expect(services.api.markTime).toHaveBeenLastCalledWith(ITEM_ID, 116, 2, 1, expect.any(AbortSignal))
     })
 
     it('sends no season for a movie', async () => {
@@ -995,7 +1083,7 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 100
       el.fire('timeupdate')
 
-      expect(services.api.markTime).toHaveBeenCalledWith(ITEM_ID, 100, 1, undefined)
+      expect(services.api.markTime).toHaveBeenCalledWith(ITEM_ID, 100, 1, undefined, expect.any(AbortSignal))
     })
 
     it('marks the episode watched once when it ends and shows the next-up card', async () => {
@@ -1297,6 +1385,23 @@ describe('PlayerScreenViewModel', () => {
       expect(router.back).toHaveBeenCalledTimes(1)
     })
 
+    it('returns from subtitle settings to tracks before closing the panel', async () => {
+      const { vm, onKey, router } = await setup()
+
+      vm.openTracks()
+      vm.openSubtitleSettings()
+      expect(vm.panel).toBe('subtitle-settings')
+      vm.closePanel()
+      expect(vm.panel).toBe('tracks')
+      vm.openSubtitleSettings()
+      expect(onKey(key(RemoteKey.Back))).toBe(true)
+      expect(vm.panel).toBe('tracks')
+      expect(router.replace).not.toHaveBeenCalled()
+      onKey(key(RemoteKey.Back))
+      expect(vm.panel).toBeNull()
+      expect(vm.hudTarget).toBe('tracks')
+    })
+
     it('with a panel open back closes it and other keys go to the panel', async () => {
       const { vm, onKey } = await setup()
 
@@ -1488,11 +1593,11 @@ describe('PlayerScreenViewModel', () => {
 
       el.currentTime = 90
       el.fire('timeupdate')
-      vi.advanceTimersByTime(1000)
+      await vi.advanceTimersByTimeAsync(1000)
       vm.dispose()
 
       expect(services.api.markTime).toHaveBeenCalledTimes(2)
-      expect(services.api.markTime).toHaveBeenLastCalledWith(ITEM_ID, 90, 2, 1)
+      expect(services.api.markTime).toHaveBeenLastCalledWith(ITEM_ID, 90, 2, 1, expect.any(AbortSignal))
       expect(el.listenerCount()).toBe(0)
       expect(hls.destroy).toHaveBeenCalledTimes(1)
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['home', 'continue'] })

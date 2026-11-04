@@ -11,6 +11,7 @@ export const FakeEvents = {
   AUDIO_TRACK_SWITCHED: 'hlsAudioTrackSwitched',
   SUBTITLE_TRACKS_UPDATED: 'hlsSubtitleTracksUpdated',
   SUBTITLE_TRACK_SWITCH: 'hlsSubtitleTrackSwitch',
+  SUBTITLE_FRAG_PROCESSED: 'hlsSubtitleFragProcessed',
   ERROR: 'hlsError',
 } as const
 

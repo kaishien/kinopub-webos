@@ -305,8 +305,8 @@ export class ApiService {
     return this.get<{ items: ItemShort[] }>('/v1/watching/movies', {}, signal).then((r) => r.items)
   }
 
-  markTime(id: number, time: number, video?: number, season?: number) {
-    return this.get('/v1/watching/marktime', { id, time: Math.floor(time), video, season })
+  markTime(id: number, time: number, video?: number, season?: number, signal?: AbortSignal) {
+    return this.get('/v1/watching/marktime', { id, time: Math.floor(time), video, season }, signal)
   }
 
   toggleWatched(id: number, video?: number, season?: number) {
@@ -327,8 +327,8 @@ export class ApiService {
   }
 
   /** Forgets every viewing of the item; a paused movie thereby leaves «Я смотрю». POST-only, but the id goes in the query. */
-  clearHistory(id: number) {
-    return this.request('/v1/history/clear-for-item', { id }, { method: 'POST' })
+  clearHistory(id: number, signal?: AbortSignal) {
+    return this.request('/v1/history/clear-for-item', { id }, { method: 'POST', signal })
   }
 
   history(page: number, signal?: AbortSignal) {

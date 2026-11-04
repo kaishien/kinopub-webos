@@ -22,7 +22,7 @@ describe('NextUp', () => {
     vi.useFakeTimers()
   })
 
-  describe('credits phase', () => {
+  describe('near-end offer', () => {
     it('stays hidden while the credits are far away', () => {
       const { nextUp } = setup()
 
@@ -69,7 +69,7 @@ describe('NextUp', () => {
       const { nextUp } = setup()
 
       nextUp.onTime(DURATION - 20, DURATION)
-      expect(nextUp.countdown).toBe(COUNTDOWN_S)
+      expect(nextUp.countdown).toBeNull()
 
       nextUp.onTime(DURATION - 60, DURATION)
 
@@ -79,10 +79,10 @@ describe('NextUp', () => {
   })
 
   describe('countdown', () => {
-    it('counts down once a second and then advances automatically', () => {
+    it('counts down after ended and then advances automatically', () => {
       const { nextUp, options } = setup()
 
-      nextUp.onTime(DURATION - 20, DURATION)
+      nextUp.onEnded()
       expect(nextUp.countdown).toBe(COUNTDOWN_S)
 
       vi.advanceTimersByTime(1000)
@@ -108,31 +108,45 @@ describe('NextUp', () => {
       expect(options.advance).not.toHaveBeenCalled()
     })
 
-    it('does not restart the countdown on repeated time updates within the credits', () => {
-      const { nextUp } = setup()
+    it('never starts a countdown or advances while the episode is still playing', () => {
+      const { nextUp, options } = setup()
 
       nextUp.onTime(DURATION - 20, DURATION)
-      vi.advanceTimersByTime(3000)
+      vi.advanceTimersByTime(30000)
       nextUp.onTime(DURATION - 17, DURATION)
+      vi.advanceTimersByTime(30000)
 
-      expect(nextUp.countdown).toBe(COUNTDOWN_S - 3)
-      expect(nextUp.run).toBe(1)
+      expect(nextUp.phase).toBe('credits')
+      expect(nextUp.countdown).toBeNull()
+      expect(nextUp.run).toBe(0)
+      expect(options.advance).not.toHaveBeenCalled()
+      expect(options.pause).not.toHaveBeenCalled()
     })
 
-    it('bumps run every time a countdown starts so the fill animation restarts', () => {
-      const { nextUp } = setup()
+    it('keeps an ended countdown running through repeated media events', () => {
+      const { nextUp, options } = setup()
 
-      nextUp.onTime(DURATION - 20, DURATION)
-      nextUp.onTime(DURATION - 60, DURATION)
-      nextUp.onTime(DURATION - 20, DURATION)
+      nextUp.onEnded()
+      vi.advanceTimersByTime(3000)
+      nextUp.onTime(DURATION, DURATION)
+      nextUp.onEnded()
 
-      expect(nextUp.run).toBe(2)
+      expect(nextUp.phase).toBe('ended')
+      expect(nextUp.countdown).toBe(COUNTDOWN_S - 3)
+      expect(nextUp.run).toBe(1)
+
+      vi.advanceTimersByTime(7000)
+      nextUp.onEnded()
+      vi.advanceTimersByTime(10000)
+
+      expect(options.advance).toHaveBeenCalledTimes(1)
+      expect(nextUp.countdown).toBeNull()
     })
 
     it('playNow stops the countdown and advances as a manual choice', () => {
       const { nextUp, options } = setup()
 
-      nextUp.onTime(DURATION - 20, DURATION)
+      nextUp.onEnded()
       nextUp.playNow()
       vi.advanceTimersByTime(COUNTDOWN_S * 1000)
 
@@ -140,6 +154,26 @@ describe('NextUp', () => {
       expect(options.advance).toHaveBeenCalledWith(false)
       expect(nextUp.countdown).toBeNull()
     })
+  })
+
+  it('can manually advance from the near-end offer without waiting for ended', () => {
+    const { nextUp, options } = setup()
+
+    nextUp.onTime(DURATION - 20, DURATION)
+    nextUp.playNow()
+
+    expect(options.advance).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it('does not start automatic playback after ended when autoplay is off', () => {
+    const { nextUp, options } = setup({ autoplay: () => false })
+
+    nextUp.onEnded()
+    vi.advanceTimersByTime(30000)
+
+    expect(nextUp.phase).toBe('ended')
+    expect(nextUp.countdown).toBeNull()
+    expect(options.advance).not.toHaveBeenCalled()
   })
 
   describe('dismiss', () => {
@@ -195,7 +229,7 @@ describe('NextUp', () => {
       expect(options.advance).toHaveBeenCalledWith(true)
     })
 
-    it('keeps the countdown running when the credits card was already up', () => {
+    it('starts the full countdown only when the near-end offer reaches ended', () => {
       const { nextUp } = setup()
 
       nextUp.onTime(DURATION - 20, DURATION)
@@ -203,7 +237,7 @@ describe('NextUp', () => {
       nextUp.onEnded()
 
       expect(nextUp.phase).toBe('ended')
-      expect(nextUp.countdown).toBe(COUNTDOWN_S - 4)
+      expect(nextUp.countdown).toBe(COUNTDOWN_S)
     })
 
     it('shows even after the card was dismissed during the credits', () => {
@@ -214,6 +248,7 @@ describe('NextUp', () => {
 
       expect(nextUp.onEnded()).toBe(true)
       expect(nextUp.phase).toBe('ended')
+      expect(nextUp.countdown).toBe(COUNTDOWN_S)
     })
   })
 

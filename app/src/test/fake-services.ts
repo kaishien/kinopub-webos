@@ -1,10 +1,13 @@
 import { vi, type Mock } from 'vitest'
+import { observable } from 'mobx'
+import { PlaybackProgressService } from '@/services/playback-progress/playback-progress.service'
 import type { ApiService } from '@/services/api/api.service'
 import { AuthService } from '@/services/auth/auth.service'
 import { FocusMemoryService } from '@/services/focus-memory/focus-memory.service'
 import type { ImageService } from '@/services/images/image.service'
 import type { PeoplePhotosService } from '@/services/people-photos/people-photos.service'
 import { createQueryClient } from '@/services/query/query-client'
+import { updateItemProgress } from '@/services/query/update-item-progress'
 import { RemoteService } from '@/services/remote/remote.service'
 import { RouterService } from '@/services/router/router.service'
 import type { Services } from '@/services/services'
@@ -69,10 +72,12 @@ export function fakeApi(): FakeApi {
 export type FakeServices = Services & { api: ApiService & FakeApi }
 
 const remotes: RemoteService[] = []
+const progressServices: PlaybackProgressService[] = []
 
 /** Called from setup.ts after each test: RemoteService listens on window and would otherwise leak across tests. */
 export function disposeFakeServices() {
   remotes.splice(0).forEach((remote) => remote.dispose())
+  progressServices.splice(0).forEach((progress) => progress.dispose())
 }
 
 /**
@@ -87,22 +92,36 @@ export function fakeServices(overrides: Partial<Services> = {}): FakeServices {
   const images = { resized: vi.fn((url: string) => Promise.resolve(url)), prefetch: vi.fn() } as unknown as ImageService
   const peoplePhotos = { byImdb: vi.fn(() => Promise.resolve([])) } as unknown as PeoplePhotosService
   const remote = new RemoteService()
+  const queryClient = createQueryClient()
+
+  const playbackProgress = new PlaybackProgressService(
+    storage,
+    real,
+    observable({
+      status: 'ready' as const,
+      user: { username: 'test', reg_date: 0, subscription: { active: true, end_time: 0, days: 0 }, profile: { name: null, avatar: '' } },
+    }),
+    (itemId, videoId, time) => updateItemProgress(queryClient, itemId, videoId, time),
+  )
 
   remotes.push(remote)
+  progressServices.push(playbackProgress)
 
   return {
     storage,
     api,
-    queryClient: createQueryClient(),
+    queryClient,
     settings,
     auth: new AuthService(storage, real),
     router: new RouterService(),
     remote,
     ui: new UiService(),
+    itemPrefetch: { dispose: vi.fn() },
     focusMemory: new FocusMemoryService(),
     images,
     peoplePhotos,
     trackMemory: new TrackMemoryService(storage),
+    playbackProgress,
     ...overrides,
   } as unknown as FakeServices
 }

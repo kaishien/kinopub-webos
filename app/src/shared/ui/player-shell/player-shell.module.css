@@ -44,11 +44,6 @@
     0 2px 6px #000;
 }
 
-/* Cues render at the bottom edge: lift them above the controls while the HUD or next-up card is open. */
-.player video::-webkit-media-text-track-container {
-  transition: transform 220ms var(--ease);
-}
-
 .player-center {
   position: absolute;
   inset: 0;

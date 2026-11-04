@@ -109,7 +109,7 @@ describe('SubtitleTracks', () => {
       expect(subtitles.url).toBe('blob:1')
       expect(subtitles.lang).toBe('eng')
       expect(subtitles.label).toBe('Английский')
-      expect(fetch).toHaveBeenCalledWith(tracks[1].url)
+      expect(fetch).toHaveBeenCalledWith(tracks[1].url, { signal: expect.any(AbortSignal) })
 
       const vtt = await blobs[0].text()
 
@@ -161,6 +161,95 @@ describe('SubtitleTracks', () => {
       expect(ui.toast).toBe('Субтитры не загрузились')
       expect(subtitles.selected).toBe(-1)
       expect(subtitles.url).toBe('')
+    })
+
+    it('ignores a late response from a previously selected track and revokes its URL', async () => {
+      let first!: (response: Response) => void
+      const fetchMock = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              first = resolve
+            }),
+        )
+        .mockResolvedValueOnce(new Response(SRT))
+
+      vi.stubGlobal('fetch', fetchMock)
+      const pending = subtitles.select([track('rus'), track('eng')], 0)
+
+      await subtitles.select([track('rus'), track('eng')], 1)
+      expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true)
+      first(new Response(SRT))
+      await pending
+
+      expect(subtitles.lang).toBe('eng')
+      expect(subtitles.url).toBe('blob:1')
+      expect(revoked).toEqual(['blob:2'])
+    })
+
+    it.each(['disable', 'dispose'])('%s prevents an unfinished load from re-enabling subtitles', async (action) => {
+      let finish!: (response: Response) => void
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              finish = resolve
+            }),
+        ),
+      )
+      const pending = subtitles.select([track('rus')], 0)
+
+      if (action === 'disable') await subtitles.select([], -1)
+      else subtitles.dispose()
+
+      finish(new Response(SRT))
+      await pending
+
+      expect(subtitles.url).toBe('')
+      expect(subtitles.selected).toBe(-1)
+      expect(revoked).toEqual(['blob:1'])
+      expect(ui.toast).toBe('')
+    })
+
+    it('suppresses a stale failure after a newer track succeeds', async () => {
+      let fail!: (error: Error) => void
+
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockImplementationOnce(
+            () =>
+              new Promise<Response>((_resolve, reject) => {
+                fail = reject
+              }),
+          )
+          .mockResolvedValueOnce(new Response(SRT)),
+      )
+      const pending = subtitles.select([track('rus'), track('eng')], 0)
+
+      await subtitles.select([track('rus'), track('eng')], 1)
+      fail(new Error('old request failed'))
+      await pending
+
+      expect(subtitles.selected).toBe(1)
+      expect(subtitles.lang).toBe('eng')
+      expect(ui.toast).toBe('')
+    })
+
+    it('rejects an HTTP error instead of turning its body into subtitle text', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => Promise.resolve(new Response('error', { status: 503 }))),
+      )
+      await subtitles.select([track('eng')], 0)
+
+      expect(subtitles.url).toBe('')
+      expect(URL.createObjectURL).not.toHaveBeenCalled()
+      expect(ui.toast).toBe('Субтитры не загрузились')
     })
 
     it('dispose releases the object URL', async () => {

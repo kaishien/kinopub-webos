@@ -49,7 +49,11 @@ export const NextUpCard = observer(function NextUpCard({ nextUp, next, onExit }:
           >
             {asking ? 'Продолжить' : counting ? `Смотреть через ${nextUp.countdown}` : 'Смотреть'}
           </Button>
-          {nextUp.phase === 'credits' ? <Button onPress={nextUp.dismiss}>Смотреть титры</Button> : <Button onPress={onExit}>Выйти</Button>}
+          {nextUp.phase === 'credits' ? (
+            <Button onPress={nextUp.dismiss}>Продолжить просмотр</Button>
+          ) : (
+            <Button onPress={onExit}>Выйти</Button>
+          )}
         </div>
       </div>
     </FocusGroup>

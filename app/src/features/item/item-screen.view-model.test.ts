@@ -100,6 +100,7 @@ describe('ItemScreenViewModel', () => {
   })
 
   async function load(item: Item, preview?: ItemShort) {
+    services.queryClient.removeQueries({ queryKey: ['item', item.id] })
     services.api.item.mockResolvedValue(item)
     const vm = new ItemScreenViewModel(services, item.id, preview)
 
@@ -107,6 +108,35 @@ describe('ItemScreenViewModel', () => {
 
     return vm
   }
+
+  it('opens the next unwatched season immediately from prefetched data without another request', () => {
+    services.queryClient.setQueryData(['item', 1], serial())
+    const vm = new ItemScreenViewModel(services, 1)
+
+    expect(vm.seasonIndex).toBe(1)
+    expect(vm.next?.video.id).toBe(22)
+    expect(services.api.item).not.toHaveBeenCalled()
+    vm.dispose()
+  })
+
+  it('resumes locally saved progress, honors start-over, and keeps the cache current after acknowledgement', async () => {
+    const item = movie()
+    const current = item.videos![0]
+
+    services.playbackProgress.record(1, current, 880, undefined, false)
+    const vm = await load(item)
+
+    expect(vm.next?.resumeFrom).toBe(880)
+    vm.play(vm.next!)
+    expect(navigate).toHaveBeenLastCalledWith('/item/1/play/100?t=880')
+    vm.play(vm.next!, true)
+    expect(navigate).toHaveBeenLastCalledWith('/item/1/play/100')
+
+    await services.playbackProgress.flush()
+    expect(vm.next?.resumeFrom).toBe(880)
+    expect(vm.data?.videos?.[0].watching.time).toBe(880)
+    vm.dispose()
+  })
 
   /**
    * BUG (item-screen.view-model.ts:63): the trailer reaction runs with fireImmediately before `this.item` is assigned,
@@ -348,10 +378,26 @@ describe('ItemScreenViewModel', () => {
     await vi.waitFor(() => expect(vm.movieInProgress).toBe(true))
     vm.removeFromWatching()
     await vi.waitFor(() => expect(services.ui.toast).toBe('Убрано из «Я смотрю»'))
-    expect(services.api.clearHistory).toHaveBeenCalledWith(1)
+    expect(services.api.clearHistory).toHaveBeenCalledWith(1, expect.any(AbortSignal))
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['watching'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['history'] })
     expect(services.api.item).toHaveBeenCalledTimes(2)
+    vm.dispose()
+  })
+
+  it('clears unsent local progress with history so reconnect cannot restore it', async () => {
+    const item = movie()
+
+    services.playbackProgress.record(1, item.videos![0], 880, undefined, false)
+    const vm = await load(item)
+
+    expect(vm.next?.resumeFrom).toBe(880)
+    services.api.clearHistory.mockResolvedValue({})
+    await vm.clearHistory.mutate()
+    await flush()
+    expect(vm.next?.resumeFrom).toBe(0)
+    await services.playbackProgress.flush()
+    expect(services.api.markTime).not.toHaveBeenCalled()
     vm.dispose()
   })
 

@@ -87,7 +87,8 @@ export class PlaybackSession {
         (url) => {
           if (!url) return
 
-          this.stream.load(url, this.resumeAt ?? -1)
+          // Signed links can refresh before metadata arrives or while playback is already running.
+          this.stream.load(url, this.resumeAt ?? this.position)
           this.resumeAt = null
         },
         { fireImmediately: true },
@@ -105,7 +106,12 @@ export class PlaybackSession {
   }
 
   get currentTime() {
-    return this.element?.currentTime
+    const el = this.element
+
+    // Reloading a source briefly resets the element before the requested position is restored.
+    if (!el || (el.currentTime === 0 && el.readyState < 2 && this.position > 0)) return undefined
+
+    return el.currentTime
   }
 
   get isTrailer() {
@@ -330,6 +336,7 @@ export class PlaybackSession {
 
     if (el && this.seekPreview !== null) {
       el.currentTime = this.seekPreview
+      this.position = this.seekPreview
       // timeupdate can arrive only after buffering; keep the bar at the committed target meanwhile.
       this.time = this.seekPreview
     }
