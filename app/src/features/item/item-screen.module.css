@@ -51,3 +51,14 @@
 .item-bottom-space {
   height: 80px;
 }
+
+.loading {
+  visibility: hidden;
+  animation: show-loading 0s 500ms forwards;
+}
+
+@keyframes show-loading {
+  to {
+    visibility: visible;
+  }
+}

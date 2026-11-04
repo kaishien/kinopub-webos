@@ -9,6 +9,7 @@ import { ItemsRow } from '@/shared/ui/items-row'
 import { Page } from '@/shared/ui/page'
 import { Plot } from '@/shared/ui/plot'
 import { Status } from '@/shared/ui/status'
+import { Spinner } from '@/shared/ui/spinner'
 import { useViewModel } from '@/shared/view-model/use-view-model'
 import { BookmarksSheet } from './bookmarks-sheet/bookmarks-sheet'
 import { EpisodesRow } from './episodes/episodes-row'
@@ -18,7 +19,6 @@ import { Rating } from './rating/rating'
 import styles from './item-screen.module.css'
 import { Badge } from '@/shared/ui/badge'
 
-/** «Similar» navigates item to item on the same route: keying by history entry recreates the screen and its view-model. */
 export function ItemScreen() {
   const location = useLocation()
 
@@ -59,41 +59,48 @@ const ItemContent = observer(function ItemContent() {
         {item?.plot && <Plot key={item.id} text={item.plot} title={vm.title.ru} focusKey="ITEM-plot" />}
       </header>
 
-      <FocusGroup reveal focusKey="ITEM-actions" className={styles.itemActions}>
-        {vm.next && (
-          <Button primary focusKey="ITEM-play" icon={<IconPlay />} onPress={() => vm.play(vm.next!)}>
-            {vm.playLabel}
+      {!item && (
+        <div className={styles.loading} role="status" aria-label="Загрузка">
+          <Spinner centered={400} />
+        </div>
+      )}
+      {item && (
+        <FocusGroup reveal focusKey="ITEM-actions" className={styles.itemActions}>
+          {vm.next && (
+            <Button primary focusKey="ITEM-play" icon={<IconPlay />} onPress={() => vm.play(vm.next!)}>
+              {vm.playLabel}
+            </Button>
+          )}
+          {vm.next && vm.next.resumeFrom > 0 && !vm.isSerial && (
+            <Button icon={<IconPlay />} onPress={() => vm.play(vm.next!, true)}>
+              С начала
+            </Button>
+          )}
+          {item?.trailer?.url && (
+            <Button icon={<IconFilm />} onPress={vm.playTrailer}>
+              Трейлер
+            </Button>
+          )}
+          <Button icon={vm.inFolders.length ? <IconBookmarkFilled /> : <IconBookmark />} onPress={vm.openBookmarks}>
+            В закладки
           </Button>
-        )}
-        {vm.next && vm.next.resumeFrom > 0 && !vm.isSerial && (
-          <Button icon={<IconPlay />} onPress={() => vm.play(vm.next!, true)}>
-            С начала
-          </Button>
-        )}
-        {item?.trailer?.url && (
-          <Button icon={<IconFilm />} onPress={vm.playTrailer}>
-            Трейлер
-          </Button>
-        )}
-        <Button icon={vm.inFolders.length ? <IconBookmarkFilled /> : <IconBookmark />} onPress={vm.openBookmarks}>
-          В закладки
-        </Button>
-        {vm.isSerial && (
-          <Button icon={<IconEye />} active={!!item?.in_watchlist} onPress={() => vm.toggleWatchlist.mutate()}>
-            {item?.in_watchlist ? 'Я смотрю' : 'Буду смотреть'}
-          </Button>
-        )}
-        {!vm.isSerial && item?.videos?.length ? (
-          <Button icon={<IconCheck />} active={vm.movieWatched} onPress={vm.markMovieWatched}>
-            {vm.movieWatched ? 'Просмотрено' : 'Отметить просмотренным'}
-          </Button>
-        ) : null}
-        {vm.movieInProgress && (
-          <Button icon={<IconHistory />} onPress={vm.removeFromWatching}>
-            Убрать из «Я смотрю»
-          </Button>
-        )}
-      </FocusGroup>
+          {vm.isSerial && (
+            <Button icon={<IconEye />} active={!!item?.in_watchlist} onPress={() => vm.toggleWatchlist.mutate()}>
+              {item?.in_watchlist ? 'Я смотрю' : 'Буду смотреть'}
+            </Button>
+          )}
+          {!vm.isSerial && item?.videos?.length ? (
+            <Button icon={<IconCheck />} active={vm.movieWatched} onPress={vm.markMovieWatched}>
+              {vm.movieWatched ? 'Просмотрено' : 'Отметить просмотренным'}
+            </Button>
+          ) : null}
+          {vm.movieInProgress && (
+            <Button icon={<IconHistory />} onPress={vm.removeFromWatching}>
+              Убрать из «Я смотрю»
+            </Button>
+          )}
+        </FocusGroup>
+      )}
 
       {vm.isSerial && (
         <FocusGroup reveal focusKey="ITEM-seasons" className={styles.itemSeasons}>
