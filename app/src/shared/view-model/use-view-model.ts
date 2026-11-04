@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useServices, type Services } from '@/services/services'
 
 export interface ViewModel {
+  mount?(): void
   dispose?(): void
 }
 
@@ -9,7 +10,13 @@ export function useViewModel<T extends object>(factory: (services: Services) => 
   const services = useServices()
   const [vm] = useState(() => factory(services))
 
-  useEffect(() => () => (vm as ViewModel).dispose?.(), [vm])
+  useEffect(() => {
+    const lifecycle = vm as ViewModel
+
+    lifecycle.mount?.()
+
+    return () => lifecycle.dispose?.()
+  }, [vm])
 
   return vm
 }

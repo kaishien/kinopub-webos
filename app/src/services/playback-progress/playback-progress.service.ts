@@ -7,6 +7,7 @@ import { resumePoint } from '@/shared/lib/resume-point'
 
 const STORAGE_KEY = 'playback-progress'
 const ACCOUNT_KEY = 'playback-progress-account'
+const RECENT_KEY = 'playback-progress-recent'
 const LIMIT = 200
 
 interface Position {
@@ -16,15 +17,20 @@ interface Position {
   videoNumber: number
   season?: number
   time: number
+  revision?: number
+}
+
+interface RecentPosition extends Position {
+  completed: boolean
 }
 
 type ProgressVideo = Pick<Video, 'id' | 'number'>
 type ProgressAuth = Pick<AuthService, 'status' | 'user'>
 type ProgressApi = Pick<ApiService, 'markTime' | 'user'>
-
-/** A bounded journal of unsent positions. Only the idempotent markTime endpoint is retried. */
 export class PlaybackProgressService {
   private readonly pending = observable.map<string, Position>([], { deep: false })
+  private readonly recent = observable.map<string, RecentPosition>([], { deep: false })
+  private revision = 0
   private rememberedAccount: string | null
   private verifiedAccount: string | null = null
   private authVersion = 0
@@ -52,12 +58,44 @@ export class PlaybackProgressService {
       }
     }
 
+    const recent = storage.get<unknown>(RECENT_KEY, [])
+
+    if (Array.isArray(recent)) {
+      for (const position of recent.slice(-LIMIT)) {
+        if (validPosition(position) && typeof (position as RecentPosition).completed === 'boolean') {
+          this.recent.set(itemKey(position.account, position.itemId), position as RecentPosition)
+        }
+      }
+    }
+
+    for (const position of [...this.recent.values(), ...this.pending.values()]) {
+      this.revision = Math.max(this.revision, position.revision ?? 0)
+    }
+
+    // Frequent updates are already durable in pending; restore only updates newer than the explicit start.
+    const explicitItems = new Set(this.recent.keys())
+
+    for (const position of this.pending.values()) {
+      const id = itemKey(position.account, position.itemId)
+      const selected = this.recent.get(id)
+
+      if (
+        !explicitItems.has(id) ||
+        !selected ||
+        (selected.videoId === position.videoId && (position.revision ?? 0) > (selected.revision ?? 0))
+      ) {
+        this.setRecent({ ...position, completed: selected?.completed ?? false })
+      }
+    }
+
     makeAutoObservable<
       this,
       | 'storage'
       | 'api'
       | 'auth'
       | 'pending'
+      | 'recent'
+      | 'revision'
       | 'authVersion'
       | 'controller'
       | 'sending'
@@ -74,6 +112,8 @@ export class PlaybackProgressService {
         api: false,
         auth: false,
         pending: false,
+        recent: false,
+        revision: false,
         authVersion: false,
         controller: false,
         onSynced: false,
@@ -112,7 +152,7 @@ export class PlaybackProgressService {
 
   record(itemId: number, video: ProgressVideo, time: number, season?: number, sync = true) {
     const account = this.account
-    const position = { account, itemId, videoId: video.id, videoNumber: video.number, time, season }
+    const position = { account, itemId, videoId: video.id, videoNumber: video.number, time, season, revision: ++this.revision }
 
     if (this.disposed || !validPosition(position)) return
 
@@ -121,14 +161,58 @@ export class PlaybackProgressService {
     this.pending.delete(id)
     this.pending.set(id, position)
     while (this.pending.size > LIMIT) this.pending.delete(this.pending.keys().next().value!)
+    const selected = this.recent.get(itemKey(position.account, itemId))
+
+    if (!selected || selected.videoId === video.id) this.setRecent({ ...position, completed: selected?.completed ?? false })
+
     this.persist()
+    if (sync) this.persistRecent()
     if (sync) void this.flush()
+  }
+
+  start(itemId: number, video: ProgressVideo, time: number, season?: number) {
+    const position = {
+      account: this.account,
+      itemId,
+      videoId: video.id,
+      videoNumber: video.number,
+      time,
+      season,
+      revision: ++this.revision,
+    }
+
+    if (this.disposed || !validPosition(position)) return
+
+    this.setRecent({ ...position, completed: false })
+    this.persistRecent()
+  }
+
+  lastPlayed(itemId: number): { videoId: number; time: number; completed: boolean } | undefined {
+    const account = this.account
+    const position = account ? this.recent.get(itemKey(account, itemId)) : undefined
+
+    return position && { videoId: position.videoId, time: position.time, completed: position.completed }
+  }
+
+  complete(itemId: number, videoId: number) {
+    const account = this.account
+    const position = account ? this.recent.get(itemKey(account, itemId)) : undefined
+
+    if (this.disposed || !position || position.videoId !== videoId) return
+
+    this.setRecent({ ...position, completed: true })
+    this.persistRecent()
   }
 
   resume(itemId: number, video: Video, fallback = resumePoint(video)): number {
     const account = this.account
 
-    if (!account || video.watched === 1) return fallback
+    if (!account) return fallback
+
+    const selected = this.recent.get(itemKey(account, itemId))
+
+    if (selected?.videoId === video.id) return selected.completed ? 0 : selected.time
+    if (video.watched === 1) return fallback
 
     return this.pending.get(key(account, itemId, video.id))?.time ?? fallback
   }
@@ -144,8 +228,6 @@ export class PlaybackProgressService {
     this.requested = false
     this.sending = this.sendPending().finally(() => {
       this.sending = null
-      // A request made while this batch was in flight gets one follow-up even if the batch aborted.
-      // Without a new explicit request, a network failure never schedules another attempt.
       if (this.requested) {
         this.requested = false
 
@@ -204,6 +286,7 @@ export class PlaybackProgressService {
           this.onSynced?.(position.itemId, position.videoId, position.time)
           this.pending.delete(id)
           this.persist()
+          this.persistRecent()
         })
       }
     }
@@ -241,7 +324,10 @@ export class PlaybackProgressService {
         if (position.account === account && position.itemId === itemId) this.pending.delete(id)
       }
 
+      this.recent.delete(itemKey(account, itemId))
+
       this.persist()
+      this.persistRecent()
     })
   }
 
@@ -263,6 +349,18 @@ export class PlaybackProgressService {
 
   private persist() {
     this.storage.set(STORAGE_KEY, [...this.pending.values()])
+  }
+
+  private setRecent(position: RecentPosition) {
+    const id = itemKey(position.account, position.itemId)
+
+    this.recent.delete(id)
+    this.recent.set(id, position)
+    while (this.recent.size > LIMIT) this.recent.delete(this.recent.keys().next().value!)
+  }
+
+  private persistRecent() {
+    this.storage.set(RECENT_KEY, [...this.recent.values()])
   }
 }
 
@@ -291,6 +389,7 @@ function validPosition(value: unknown): value is Position {
     (p.season === undefined || (Number.isSafeInteger(p.season) && p.season >= 0)) &&
     typeof p.time === 'number' &&
     Number.isFinite(p.time) &&
-    p.time >= 0
+    p.time >= 0 &&
+    (p.revision === undefined || (Number.isSafeInteger(p.revision) && p.revision >= 0))
   )
 }

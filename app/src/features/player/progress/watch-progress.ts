@@ -13,7 +13,7 @@ interface WatchProgressOptions {
   season: () => number
   time: () => number | undefined
   api: Pick<ApiService, 'toggleWatched'>
-  progress: Pick<PlaybackProgressService, 'record'>
+  progress: Pick<PlaybackProgressService, 'record' | 'complete'>
   queryClient: Pick<AppQueryClient, 'invalidateQueries'>
 }
 
@@ -38,10 +38,13 @@ export class WatchProgress {
   }
 
   markWatched() {
-    const { video, isTrailer, itemId, season, api } = this.options
+    const { video, isTrailer, itemId, season, api, progress } = this.options
     const current = video()
 
-    if (!current || isTrailer || this.markedWatched || current.watching.status === 1) return
+    if (!current || isTrailer) return
+
+    progress.complete(itemId, current.id)
+    if (this.markedWatched || current.watching.status === 1) return
 
     this.markedWatched = true
     void api.toggleWatched(itemId, current.number, season() || undefined).catch(() => {})

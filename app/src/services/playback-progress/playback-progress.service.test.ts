@@ -32,6 +32,123 @@ afterEach(() => {
 })
 
 describe('PlaybackProgressService', () => {
+  it('migrates the last queued episode when no explicit playback history exists yet', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const storage = new StorageService()
+
+    storage.set('playback-progress', [
+      { account: 'alice', itemId: 1, videoId: 10, videoNumber: 1, time: 100 },
+      { account: 'alice', itemId: 1, videoId: 32, videoNumber: 2, season: 3, time: 200 },
+    ])
+    expect(setup({ storage }).progress.lastPlayed(1)).toEqual({ videoId: 32, time: 200, completed: false })
+  })
+
+  it('remembers the selected episode and actual position after acknowledgement and recreation', async () => {
+    const { progress, storage } = setup()
+
+    progress.start(1, video(32), 0, 3)
+    progress.record(1, video(32), 420, 3)
+    await progress.flush()
+    expect(storage.get('playback-progress', [])).toEqual([])
+    progress.dispose()
+    const next = setup({ storage })
+
+    expect(next.progress.lastPlayed(1)).toEqual({ videoId: 32, time: 420, completed: false })
+    expect(next.api.markTime).not.toHaveBeenCalled()
+  })
+
+  it('does not let the previous player save or complete over the newly selected episode', async () => {
+    const { progress, storage } = setup()
+
+    progress.start(1, video(10), 100)
+    progress.start(1, video(20), 0)
+    progress.record(1, video(10), 120)
+    progress.complete(1, 10)
+    await progress.flush()
+    expect(progress.lastPlayed(1)).toEqual({ videoId: 20, time: 0, completed: false })
+    progress.dispose()
+    expect(setup({ storage }).progress.lastPlayed(1)).toEqual({ videoId: 20, time: 0, completed: false })
+  })
+
+  it('restores frequent unsent updates without allowing an older pending position to undo a fresh start', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const { progress, storage } = setup()
+
+    progress.start(1, video(), 0)
+    progress.record(1, video(), 7, undefined, false)
+    progress.dispose()
+    const second = setup({ storage })
+
+    expect(second.progress.lastPlayed(1)).toEqual({ videoId: 10, time: 7, completed: false })
+    second.progress.start(1, video(), 0)
+    second.progress.dispose()
+    expect(setup({ storage }).progress.lastPlayed(1)).toEqual({ videoId: 10, time: 0, completed: false })
+  })
+
+  it('uses the same fresh start and durable time for episode cards and the continue button', async () => {
+    const { progress } = setup()
+
+    progress.record(1, video(), 420, undefined, false)
+    progress.start(1, video(), 0)
+    expect(progress.resume(1, video())).toBe(0)
+    await progress.flush()
+    expect(progress.resume(1, video())).toBe(0)
+    progress.record(1, video(), 25)
+    await progress.flush()
+    expect(progress.resume(1, { ...video(), watched: 1 })).toBe(25)
+    progress.complete(1, 10)
+    expect(progress.resume(1, video())).toBe(0)
+  })
+
+  it('persists completion and resets it when explicitly replaying even a short position', () => {
+    const { progress, storage } = setup()
+
+    progress.start(1, video(), 3)
+    progress.complete(1, 10)
+    progress.dispose()
+    const next = setup({ storage })
+
+    expect(next.progress.lastPlayed(1)).toEqual({ videoId: 10, time: 3, completed: true })
+    next.progress.start(1, video(), 0)
+    expect(next.progress.lastPlayed(1)).toEqual({ videoId: 10, time: 0, completed: false })
+  })
+
+  it('isolates the last played episode by account and clears only the requested account item', async () => {
+    const { progress, auth } = setup()
+
+    progress.start(1, video(10), 10)
+    progress.start(2, video(11), 11)
+    auth.user = user('bob')
+    expect(progress.lastPlayed(1)).toBeUndefined()
+    progress.start(1, video(20), 20)
+    auth.user = user('alice')
+    await progress.discard(1, () => Promise.resolve())
+    expect(progress.lastPlayed(1)).toBeUndefined()
+    expect(progress.lastPlayed(2)).toEqual({ videoId: 11, time: 11, completed: false })
+    auth.user = user('bob')
+    expect(progress.lastPlayed(1)).toEqual({ videoId: 20, time: 20, completed: false })
+  })
+
+  it('retains the selected episode when clearing history fails', async () => {
+    const { progress, storage } = setup()
+
+    progress.start(1, video(), 30)
+    await expect(progress.discard(1, () => Promise.reject(new Error('offline')))).rejects.toThrow('offline')
+    progress.dispose()
+    expect(setup({ storage }).progress.lastPlayed(1)).toEqual({ videoId: 10, time: 30, completed: false })
+  })
+
+  it('bounds persisted recent items and ignores malformed recent records', () => {
+    const { progress, storage } = setup()
+
+    for (let itemId = 1; itemId <= 201; itemId++) progress.start(itemId, video(), 0)
+    expect(progress.lastPlayed(1)).toBeUndefined()
+    expect(storage.get<unknown[]>('playback-progress-recent', [])).toHaveLength(200)
+    progress.dispose()
+    storage.set('playback-progress-recent', [{ account: 'alice', itemId: 1, videoId: 10, videoNumber: 2, time: 10, completed: 'yes' }])
+    expect(setup({ storage }).progress.lastPlayed(1)).toBeUndefined()
+  })
+
   it('persists the latest position before sending it and removes it only after acknowledgement', async () => {
     const { storage, api, progress } = setup()
     let done!: () => void
@@ -50,7 +167,7 @@ describe('PlaybackProgressService', () => {
     done()
     await settle()
     expect(storage.get('playback-progress', [])).toEqual([])
-    expect(progress.resume(1, video())).toBe(90)
+    expect(progress.resume(1, video())).toBe(123)
   })
 
   it('retains failed positions across reload and synchronizes on reconnect', async () => {
@@ -70,7 +187,7 @@ describe('PlaybackProgressService', () => {
     window.dispatchEvent(new Event('online'))
     await settle()
     expect(next.api.markTime).toHaveBeenCalledWith(1, 180, 2, 1, expect.any(AbortSignal))
-    expect(next.progress.resume(1, video())).toBe(90)
+    expect(next.progress.resume(1, video())).toBe(180)
   })
 
   it('keeps newer unsent progress when an older in-flight request succeeds', async () => {
@@ -93,7 +210,7 @@ describe('PlaybackProgressService', () => {
     await progress.flush()
     expect(api.markTime).toHaveBeenLastCalledWith(1, 160, 2, undefined, expect.any(AbortSignal))
     expect(onSynced).toHaveBeenCalledWith(1, 10, 160)
-    expect(progress.resume(1, video())).toBe(90)
+    expect(progress.resume(1, video())).toBe(160)
   })
 
   it('serializes requests and coalesces forced saves to the latest value', async () => {

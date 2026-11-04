@@ -173,6 +173,8 @@ async function setup(params: Partial<PlayerParams> = {}, options: SetupOptions =
     startTime: 0,
     ...params,
   })
+
+  vm.mount()
   const onKey = push.mock.calls[0][0] as (event: KeyboardEvent) => boolean
   const el = fakeVideoElement()
 
@@ -299,6 +301,7 @@ describe('PlayerScreenViewModel', () => {
       expect(services.api.markTime).not.toHaveBeenCalled()
 
       el.fire('ended')
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)).toBeUndefined()
       expect(services.api.toggleWatched).not.toHaveBeenCalled()
       expect(router.back).toHaveBeenCalledTimes(1)
     })
@@ -383,6 +386,7 @@ describe('PlayerScreenViewModel', () => {
       const vm = new PlayerScreenViewModel(services, { itemId: ITEM_ID, videoId: 102, startTime: 587 })
       const el = fakeVideoElement()
 
+      vm.mount()
       vm.attach(el as unknown as HTMLVideoElement)
       expect(FakeHls.last.config.startPosition).toBe(587)
       const initial = FakeHls.last
@@ -1050,6 +1054,16 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('marking progress', () => {
+    it('remembers direct episode launches and does not reset their position when item metadata refreshes', async () => {
+      const { vm, el, services } = await setup({ videoId: 201, startTime: 150 })
+
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)).toEqual({ videoId: 201, time: 150, completed: false })
+      el.currentTime = 180
+      el.fire('timeupdate')
+      await vm.item.refetch()
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)).toEqual({ videoId: 201, time: 180, completed: false })
+    })
+
     it('reports the position at most once per interval and immediately on pause', async () => {
       const { el, services } = await setup({ videoId: 102 })
 
@@ -1094,6 +1108,7 @@ describe('PlayerScreenViewModel', () => {
       expect(services.api.toggleWatched).toHaveBeenCalledTimes(1)
       expect(services.api.toggleWatched).toHaveBeenCalledWith(ITEM_ID, 2, 1)
       expect(vm.nextUp.phase).toBe('ended')
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)).toMatchObject({ videoId: 102, completed: true })
       expect(vm.hudVisible).toBe(false)
       expect(router.back).not.toHaveBeenCalled()
 
@@ -1117,6 +1132,7 @@ describe('PlayerScreenViewModel', () => {
       el.fire('ended')
 
       expect(services.api.toggleWatched).not.toHaveBeenCalled()
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)).toMatchObject({ videoId: 101, completed: true })
     })
   })
 

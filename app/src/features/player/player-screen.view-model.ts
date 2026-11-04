@@ -1,4 +1,4 @@
-import { makeAutoObservable } from 'mobx'
+import { makeAutoObservable, reaction } from 'mobx'
 import { Query } from 'mobx-tanstack-query'
 import type { Item, Video } from '@/services/api/api.types'
 import type { Services } from '@/services/services'
@@ -44,7 +44,7 @@ export class PlayerScreenViewModel {
     private readonly services: Services,
     readonly params: PlayerParams,
   ) {
-    const { api, queryClient, remote, settings, ui, trackMemory, storage, playbackProgress } = services
+    const { api, queryClient, settings, ui, trackMemory, storage, playbackProgress } = services
 
     this.item = new Query<Item>({
       queryClient,
@@ -129,11 +129,27 @@ export class PlayerScreenViewModel {
       },
       { autoBind: true },
     )
-    this.scope.defer(remote.push(this.hud.onKey))
     this.scope.defer(this.nextUp.dispose)
     this.scope.defer(this.tracks.dispose)
     this.scope.defer(this.playback.dispose)
     this.scope.defer(this.hud.dispose)
+  }
+
+  /** Shared history and remote input belong to the committed screen, never a retried React render. */
+  mount() {
+    const { playbackProgress, remote } = this.services
+    const { params } = this
+
+    this.scope.defer(
+      reaction(
+        () => this.video?.id,
+        () => {
+          if (this.video && !this.isTrailer) playbackProgress.start(params.itemId, this.video, params.startTime, this.season || undefined)
+        },
+        { fireImmediately: true },
+      ),
+    )
+    this.scope.defer(remote.push(this.hud.onKey))
   }
 
   get stream() {

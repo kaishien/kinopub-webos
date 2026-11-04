@@ -32,8 +32,8 @@ export class ItemScreenViewModel {
   readonly createFolder: Mutation<BookmarkFolder, string>
 
   seasonIndex = 0
+  private seasonChosen = false
   bookmarksOpen = false
-  /** The «new folder» field inside the bookmarks sheet. */
   newFolderOpen = false
 
   constructor(
@@ -72,11 +72,9 @@ export class ItemScreenViewModel {
       queryKey: itemQueryKey(id),
       queryFn: ({ signal }) => api.item(id, signal),
       staleTime: ITEM_STALE_MS,
-      onDone: (item) => this.selectSeasonForNext(item),
     })
-    if (this.item.data) this.selectSeasonForNext(this.item.data)
+    this.scope.defer(reaction(() => this.next?.season, this.selectSeasonForNext, { fireImmediately: true }))
 
-    // After `item` exists: `data` reads it, and a computed that threw once stays thrown while observed.
     this.scope.defer(reaction(() => this.data?.trailer?.url ?? '', ui.setTrailer, { fireImmediately: true }))
     this.scope.defer(ui.clearTrailer)
 
@@ -213,16 +211,20 @@ export class ItemScreenViewModel {
 
     if (!item) return null
     if (item.seasons?.length) {
-      for (const season of item.seasons) {
-        for (const episode of season.episodes)
-          if (episode.watched !== 1)
-            return { video: episode, season: season.number, resumeFrom: this.services.playbackProgress.resume(this.id, episode) }
-      }
+      const progress = this.services.playbackProgress
+      const episodes = item.seasons.flatMap((season) =>
+        season.episodes.map((video) => ({ video, season: season.number, resumeFrom: progress.resume(this.id, video) })),
+      )
+      const recent = progress.lastPlayed(this.id)
+      const index = episodes.findIndex(({ video }) => video.id === recent?.videoId)
 
-      const last = item.seasons[item.seasons.length - 1]
-      const video = last.episodes[last.episodes.length - 1]
+      if (recent && index >= 0 && !recent.completed) return { ...episodes[index], resumeFrom: recent.time }
 
-      return { video, season: last.number, resumeFrom: 0 }
+      // After finishing a deliberately selected episode, continue forward rather than into skipped seasons.
+      const next = episodes.slice(index + 1).find(({ video }) => video.watched !== 1)
+      const last = episodes[episodes.length - 1]
+
+      return next ?? (last ? { ...last, resumeFrom: 0 } : null)
     }
 
     const video = item.videos?.find((v) => v.watched !== 1) ?? item.videos?.[0]
@@ -302,9 +304,11 @@ export class ItemScreenViewModel {
   }
 
   play(target: PlayTarget, fromStart = false) {
-    const { router } = this.services
+    const { router, playbackProgress } = this.services
+    const time = fromStart ? 0 : target.resumeFrom
 
-    void router.navigate(link.player(this.id, target.video.id, { t: fromStart ? 0 : target.resumeFrom }))
+    playbackProgress.start(this.id, target.video, time, target.season || undefined)
+    void router.navigate(link.player(this.id, target.video.id, { t: time }))
   }
 
   playTrailer() {
@@ -316,6 +320,7 @@ export class ItemScreenViewModel {
   }
 
   selectSeason(index: number) {
+    this.seasonChosen = true
     this.seasonIndex = index
   }
 
@@ -351,12 +356,13 @@ export class ItemScreenViewModel {
     this.scope.dispose()
   }
 
-  private selectSeasonForNext(item: Item) {
+  private selectSeasonForNext() {
     const next = this.next
+    const seasons = this.data?.seasons
 
-    if (!next || !item.seasons) return
+    if (this.seasonChosen || !next || !seasons) return
 
-    const index = item.seasons.findIndex((s) => s.number === next.season)
+    const index = seasons.findIndex((s) => s.number === next.season)
 
     if (index >= 0) this.seasonIndex = index
   }

@@ -89,6 +89,14 @@ function serial(): Item {
   })
 }
 
+function threeSeasonSerial(): Item {
+  return movie({
+    type: 'serial',
+    videos: undefined,
+    seasons: [1, 2, 3].map((number) => season(number, [video(number * 10 + 1, 1, number), video(number * 10 + 2, 2, number)])),
+  })
+}
+
 describe('ItemScreenViewModel', () => {
   let services: FakeServices
   let navigate: MockInstance<RouterService['navigate']>
@@ -133,7 +141,7 @@ describe('ItemScreenViewModel', () => {
     expect(navigate).toHaveBeenLastCalledWith('/item/1/play/100')
 
     await services.playbackProgress.flush()
-    expect(vm.next?.resumeFrom).toBe(880)
+    expect(vm.next?.resumeFrom).toBe(0)
     expect(vm.data?.videos?.[0].watching.time).toBe(880)
     vm.dispose()
   })
@@ -221,6 +229,81 @@ describe('ItemScreenViewModel', () => {
 
     vm.selectSeason(0)
     expect(vm.episodes?.season).toBe(1)
+    vm.dispose()
+  })
+
+  it('continues S3E2 and selects season 3 after Back, acknowledgement and stale metadata refresh', async () => {
+    const item = threeSeasonSerial()
+    const chosen = item.seasons![2].episodes[1]
+    const before = await load(item)
+
+    before.playEpisode(chosen, 3)
+    before.dispose()
+    services.playbackProgress.record(1, chosen, 125, 3, false)
+    const vm = new ItemScreenViewModel(services, 1)
+
+    expect(vm.playLabel).toBe('Продолжить S3 E2')
+    expect(vm.seasonIndex).toBe(2)
+    expect(vm.next?.video.id).toBe(32)
+    await services.playbackProgress.flush()
+    await vm.item.refetch()
+    expect(vm.playLabel).toBe('Продолжить S3 E2')
+    expect(vm.next?.resumeFrom).toBe(125)
+    expect(vm.currentSeason?.number).toBe(3)
+
+    vm.selectSeason(0)
+    await vm.item.refetch()
+    expect(vm.seasonIndex).toBe(0)
+    expect(vm.next?.video.id).toBe(32)
+    vm.dispose()
+  })
+
+  it('remembers the chosen season even when returning before playback has loaded', async () => {
+    const item = threeSeasonSerial()
+    const before = await load(item)
+
+    before.playEpisode(item.seasons![2].episodes[1], 3)
+    before.dispose()
+    const after = new ItemScreenViewModel(services, 1)
+
+    expect(after.next?.video.id).toBe(32)
+    expect(after.currentSeason?.number).toBe(3)
+    expect(after.next?.resumeFrom).toBe(0)
+    after.dispose()
+  })
+
+  it('advances beyond the completed last episode across seasons without returning to skipped seasons', async () => {
+    const item = threeSeasonSerial()
+    const last = item.seasons![1].episodes[1]
+
+    services.playbackProgress.start(1, last, 120, 2)
+    services.playbackProgress.complete(1, last.id)
+    const vm = await load(item)
+
+    expect(vm.next?.video.id).toBe(31)
+    expect(vm.currentSeason?.number).toBe(3)
+    vm.dispose()
+  })
+
+  it('resumes an explicitly replayed episode even when older metadata says watched', async () => {
+    const item = threeSeasonSerial()
+    const chosen = item.seasons![2].episodes[1]
+
+    chosen.watched = 1
+    services.playbackProgress.start(1, chosen, 0, 3)
+    services.playbackProgress.record(1, chosen, 20, 3, false)
+    const vm = await load(item)
+
+    expect(vm.next).toMatchObject({ video: { id: 32 }, season: 3, resumeFrom: 20 })
+    vm.dispose()
+  })
+
+  it('ignores a remembered episode that is no longer in the item', async () => {
+    services.playbackProgress.start(1, video(999, 1, 3), 100, 3)
+    const vm = await load(threeSeasonSerial())
+
+    expect(vm.next?.video.id).toBe(11)
+    expect(vm.currentSeason?.number).toBe(1)
     vm.dispose()
   })
 

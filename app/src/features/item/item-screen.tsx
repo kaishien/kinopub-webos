@@ -103,10 +103,16 @@ const ItemContent = observer(function ItemContent() {
       )}
 
       {vm.isSerial && (
-        <FocusGroup reveal focusKey="ITEM-seasons" className={styles.itemSeasons}>
+        <FocusGroup
+          reveal
+          focusKey="ITEM-seasons"
+          preferredChildFocusKey={`ITEM-season-${vm.currentSeason?.number}`}
+          className={styles.itemSeasons}
+        >
           {vm.seasons.map((season, index) => (
             <Button
               key={season.id}
+              focusKey={`ITEM-season-${season.number}`}
               size="sm"
               active={index === vm.seasonIndex}
               onPress={() => vm.selectSeason(index)}
