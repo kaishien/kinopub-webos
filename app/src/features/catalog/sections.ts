@@ -1,4 +1,4 @@
-import { UHD_QUALITY } from '@/services/api/api.types'
+import { ANIME_GENRE, UHD_QUALITY } from '@/services/api/api.types'
 
 export interface CatalogSection {
   id: string
@@ -14,7 +14,7 @@ export const CATALOG_SECTIONS: CatalogSection[] = [
   { id: 'fresh', title: 'Новинки', fresh: true },
   { id: 'movie', title: 'Фильмы', type: 'movie' },
   { id: 'serial', title: 'Сериалы', type: 'serial' },
-  { id: 'anime', title: 'Аниме', genre: 25 },
+  { id: 'anime', title: 'Аниме', genre: ANIME_GENRE },
   { id: 'concert', title: 'Концерты', type: 'concert' },
   { id: 'documovie', title: 'Докуфильмы', type: 'documovie' },
   { id: 'docuserial', title: 'Докусериалы', type: 'docuserial' },

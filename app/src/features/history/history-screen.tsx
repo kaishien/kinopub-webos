@@ -12,7 +12,7 @@ export const HistoryScreen = observer(function HistoryScreen() {
   return (
     <Page hero title="История" focusKey="PAGE-history" initialFocusKey="GRID-history-0" ready={!vm.pages.isLoading}>
       <Status loading={vm.pages.isLoading} error={vm.pages.error?.message} onRetry={() => vm.pages.refetch()} />
-      {vm.pages.isSuccess && vm.items.length === 0 && <Empty>Вы ещё ничего не смотрели.</Empty>}
+      {vm.pages.isSuccess && !vm.pages.hasNextPage && vm.items.length === 0 && <Empty>Вы ещё ничего не смотрели.</Empty>}
       <Grid
         items={vm.items}
         focusKey="GRID-history"

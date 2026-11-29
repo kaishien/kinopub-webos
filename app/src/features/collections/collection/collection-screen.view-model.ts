@@ -8,15 +8,21 @@ export class CollectionScreenViewModel {
   readonly data: Query<{ items: ItemShort[]; collection: Collection }>
 
   constructor(
-    { api, queryClient }: Services,
+    private readonly services: Services,
     readonly id: number,
   ) {
+    const { api, queryClient } = services
+
     this.data = new Query<{ items: ItemShort[]; collection: Collection }>({
       queryClient,
       abortSignal: this.scope.signal,
       queryKey: ['collections', id],
       queryFn: ({ signal }) => api.collectionItems(id, signal),
     })
+  }
+
+  get list(): ItemShort[] {
+    return this.services.settings.visibleItems(this.data.data?.items ?? [])
   }
 
   dispose() {

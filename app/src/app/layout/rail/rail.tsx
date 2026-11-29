@@ -96,7 +96,7 @@ function reveal({ node }: FocusLayout) {
 }
 
 export const Rail = observer(function Rail() {
-  const { router, ui } = useServices()
+  const { router, ui, settings } = useServices()
   const pathname = router.pathname
   // Content starts under the expanded rail, so geometric navigation can't reach it: move focus explicitly.
   const leaveToContent = (direction: string) => {
@@ -113,19 +113,21 @@ export const Rail = observer(function Rail() {
         {SECTIONS.map((section, index) => (
           <div key={section.title ?? index} className={styles.railSection}>
             {section.title && <div className={styles.railSectionTitle}>{section.title}</div>}
-            {section.items.map((item) => (
-              <Pressable
-                key={item.id}
-                focusKey={`RAIL-${item.id}`}
-                className={cx(styles.railItem, isActive(pathname, item.match) && styles.isActive)}
-                onPress={() => router.reset(item.to)}
-                onArrow={leaveToContent}
-                onFocus={reveal}
-              >
-                <span className={styles.railIcon}>{item.icon}</span>
-                <span className={styles.railLabel}>{item.label}</span>
-              </Pressable>
-            ))}
+            {section.items
+              .filter((item) => item.id !== 'anime' || !settings.values.hideAnime)
+              .map((item) => (
+                <Pressable
+                  key={item.id}
+                  focusKey={`RAIL-${item.id}`}
+                  className={cx(styles.railItem, isActive(pathname, item.match) && styles.isActive)}
+                  onPress={() => router.reset(item.to)}
+                  onArrow={leaveToContent}
+                  onFocus={reveal}
+                >
+                  <span className={styles.railIcon}>{item.icon}</span>
+                  <span className={styles.railLabel}>{item.label}</span>
+                </Pressable>
+              ))}
           </div>
         ))}
       </nav>

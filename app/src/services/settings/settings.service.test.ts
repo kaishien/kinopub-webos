@@ -22,6 +22,7 @@ describe('SettingsService', () => {
       subtitlesByDefault: false,
       autoplayNext: true,
       hideContinueRow: false,
+      hideAnime: false,
       trailerPreview: true,
       apiHost: '',
     })
@@ -48,6 +49,14 @@ describe('SettingsService', () => {
 
     expect(storage.get('settings', {})).toMatchObject({ stream: 'hls' })
     expect(new SettingsService(storage, fakeApi() as unknown as ApiService).values.stream).toBe('hls')
+  })
+
+  it('restores the anime visibility preference on restart', () => {
+    const { api, storage, settings } = create()
+
+    settings.toggle('hideAnime')
+
+    expect(new SettingsService(storage, api as unknown as ApiService).values.hideAnime).toBe(true)
   })
 
   it('toggles boolean settings', () => {

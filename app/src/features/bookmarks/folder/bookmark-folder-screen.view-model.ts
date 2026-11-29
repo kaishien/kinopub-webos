@@ -4,6 +4,7 @@ import type { BookmarkFolder, ItemShort, Pagination } from '@/services/api/api.t
 import type { Services } from '@/services/services'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { nextPage } from '@/services/query/next-page'
+import { skipHiddenPages } from '@/services/query/skip-hidden-pages'
 
 type FolderPage = { folder: BookmarkFolder; items: ItemShort[]; pagination: Pagination }
 
@@ -15,9 +16,11 @@ export class BookmarkFolderScreenViewModel {
   confirmOpen = false
 
   constructor(
-    { api, queryClient, ui, router }: Services,
+    private readonly services: Services,
     readonly id: number,
   ) {
+    const { api, queryClient, ui, router } = services
+
     this.pages = new InfiniteQuery<FolderPage, Error, number>({
       queryClient,
       abortSignal: this.scope.signal,
@@ -27,6 +30,7 @@ export class BookmarkFolderScreenViewModel {
       getNextPageParam: nextPage,
       staleTime: 0,
     })
+    this.scope.defer(skipHiddenPages(this.pages, services.settings, (page) => page.items))
     this.remove = new Mutation<unknown, void>({
       queryClient,
       abortSignal: this.scope.signal,
@@ -54,11 +58,15 @@ export class BookmarkFolderScreenViewModel {
   }
 
   get list(): ItemShort[] {
-    return this.pages.data?.pages.flatMap((p) => p.items) ?? []
+    return this.services.settings.visibleItems(this.pages.data?.pages.flatMap((p) => p.items) ?? [])
+  }
+
+  get itemCount() {
+    return this.folder?.count ?? 0
   }
 
   askRemove() {
-    if ((this.folder?.count ?? this.list.length) > 0) this.confirmOpen = true
+    if (this.itemCount > 0) this.confirmOpen = true
     else this.confirmRemove()
   }
 

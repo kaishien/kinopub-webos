@@ -1,5 +1,6 @@
 import { observer } from 'mobx-react-lite'
 import { useLocation, useParams } from 'react-router'
+import { Empty } from '@/shared/ui/empty'
 import { Grid } from '@/shared/ui/grid'
 import { Page } from '@/shared/ui/page'
 import { Status } from '@/shared/ui/status'
@@ -15,7 +16,8 @@ export const CollectionScreen = observer(function CollectionScreen() {
   return (
     <Page hero title={title} focusKey={`PAGE-collection-${id}`} initialFocusKey="GRID-collection-0" ready={!vm.data.isLoading}>
       <Status loading={vm.data.isLoading} error={vm.data.error?.message} onRetry={() => vm.data.refetch()} />
-      <Grid items={vm.data.data?.items ?? []} focusKey="GRID-collection" />
+      {vm.data.isSuccess && vm.list.length === 0 && <Empty>Подборка пуста.</Empty>}
+      <Grid items={vm.list} focusKey="GRID-collection" />
     </Page>
   )
 })

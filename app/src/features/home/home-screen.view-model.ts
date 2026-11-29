@@ -45,13 +45,13 @@ export class HomeScreenViewModel {
         moreLink: link.catalog('movie', { sort: 'created-' }),
       }),
       // «hot» is what Kinopub ranks by current views: the same data as a Top-10, just numbered.
-      shelf('top-movie', 'Топ-10 фильмов', (s) => api.shelf('hot', 'movie', s).then((items) => items.slice(0, TOP_COUNT)), {
+      shelf('top-movie', 'Топ-10 фильмов', (s) => api.shelf('hot', 'movie', s), {
         ranked: true,
       }),
       shelf('fresh-serial', 'Новые сериалы', (s) => api.shelf('fresh', 'serial', s), {
         moreLink: link.catalog('serial', { sort: 'created-' }),
       }),
-      shelf('top-serial', 'Топ-10 сериалов', (s) => api.shelf('hot', 'serial', s).then((items) => items.slice(0, TOP_COUNT)), {
+      shelf('top-serial', 'Топ-10 сериалов', (s) => api.shelf('hot', 'serial', s), {
         ranked: true,
       }),
       shelf('fresh-4k', 'Новое в 4K', (s) => api.items({ quality: UHD_QUALITY, sort: 'created-' }, s).then((page) => page.items), {
@@ -68,7 +68,13 @@ export class HomeScreenViewModel {
   get visibleShelves(): HomeShelf[] {
     const hideContinue = this.services.settings.values.hideContinueRow
 
-    return this.shelves.filter((s) => (s.query.data?.length ?? 0) > 0 && !(hideContinue && s.key === CONTINUE_SHELF_KEY))
+    return this.shelves.filter((s) => this.itemsOf(s).length > 0 && !(hideContinue && s.key === CONTINUE_SHELF_KEY))
+  }
+
+  itemsOf(shelf: HomeShelf): ItemShort[] {
+    const items = this.services.settings.visibleItems(shelf.query.data ?? [])
+
+    return shelf.ranked ? items.slice(0, TOP_COUNT) : items
   }
 
   get isLoading() {

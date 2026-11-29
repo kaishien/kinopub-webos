@@ -5,12 +5,15 @@ import type { Services } from '@/services/services'
 import { episodeLabel, formatClock } from '@/shared/lib/format'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { nextPage } from '@/services/query/next-page'
+import { skipHiddenPages } from '@/services/query/skip-hidden-pages'
 
 export class HistoryScreenViewModel {
   private readonly scope = new Scope()
   readonly pages: InfiniteQuery<HistoryPage, Error, number>
 
-  constructor({ api, queryClient }: Services) {
+  constructor(private readonly services: Services) {
+    const { api, queryClient } = services
+
     this.pages = new InfiniteQuery<HistoryPage, Error, number>({
       queryClient,
       abortSignal: this.scope.signal,
@@ -20,7 +23,8 @@ export class HistoryScreenViewModel {
       getNextPageParam: nextPage,
       staleTime: 0,
     })
-    makeAutoObservable<this, 'scope'>(this, { scope: false, pages: false }, { autoBind: true })
+    this.scope.defer(skipHiddenPages(this.pages, services.settings, (page) => page.history.map((entry) => entry.item)))
+    makeAutoObservable<this, 'scope' | 'services'>(this, { scope: false, services: false, pages: false }, { autoBind: true })
   }
 
   get entries(): HistoryEntry[] {
@@ -28,7 +32,7 @@ export class HistoryScreenViewModel {
   }
 
   get items(): ItemShort[] {
-    return this.entries.map((e) => e.item)
+    return this.services.settings.visibleItems(this.entries.map((entry) => entry.item))
   }
 
   private get entryById(): Map<number, HistoryEntry> {

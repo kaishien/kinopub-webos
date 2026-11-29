@@ -52,6 +52,7 @@ export const SettingsScreen = observer(function SettingsScreen() {
           onPress={() => vm.toggle('trailerPreview')}
         />
         <Setting name="Скрыть ряд «Продолжить» на главной" value={yesNo(v.hideContinueRow)} onPress={() => vm.toggle('hideContinueRow')} />
+        <Setting name="Скрыть аниме" value={yesNo(v.hideAnime)} onPress={() => vm.toggle('hideAnime')} />
         <Setting name="Сервер API" description="Автоматически: первый отвечающий из списка" value={vm.hostLabel} onPress={vm.cycleHost} />
         <Setting name="Выйти из аккаунта" description="Понадобится заново ввести код устройства" value="" onPress={vm.logout} />
       </List>

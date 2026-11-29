@@ -65,6 +65,7 @@ export type VideoQuality = '2160p' | '1080p' | '720p' | '480p'
 
 // The API accepts type `4k` but always returns an empty list; 4K is really `quality=4`, combinable with type, genre and sort.
 export const UHD_QUALITY = 4
+export const ANIME_GENRE = 25
 export type StreamKind = 'http' | 'hls' | 'hls4' | 'hls2'
 
 export interface VideoFile {

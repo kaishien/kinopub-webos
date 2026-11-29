@@ -97,6 +97,30 @@ describe('CatalogScreenViewModel', () => {
     uhd.dispose()
   })
 
+  it('hides the anime section and ignores a saved anime genre filter while enabled', async () => {
+    services.settings.set('hideAnime', true)
+    services.api.genres.mockResolvedValue([
+      { id: 25, title: 'Аниме' },
+      { id: 2, title: 'Драма' },
+    ])
+    const anime = new CatalogScreenViewModel(services, 'anime', {}, 'loc-anime-hidden')
+    const movies = new CatalogScreenViewModel(services, 'movie', { genre: 25 }, 'loc-movie-anime')
+
+    await vi.waitFor(() => expect(movies.kinds).toContain('genre'))
+    expect(anime.isHidden).toBe(true)
+    expect(anime.list).toEqual([])
+    expect(services.api.items.mock.calls.map(([filters]) => filters.genre)).toEqual([undefined])
+    expect(movies.options('genre').map((option) => option.value)).toEqual([undefined, 2])
+    expect(movies.valueFor('genre')).toBeUndefined()
+
+    services.settings.set('hideAnime', false)
+    expect(anime.isHidden).toBe(false)
+    expect(movies.valueFor('genre')).toBe(25)
+    expect(movies.options('genre').map((option) => option.value)).toEqual([undefined, 25, 2])
+    anime.dispose()
+    movies.dispose()
+  })
+
   it('refetches with the new parameters when a filter changes and resets sort to the default on clear', async () => {
     const vm = new CatalogScreenViewModel(services, 'serial', {}, 'loc-3')
 

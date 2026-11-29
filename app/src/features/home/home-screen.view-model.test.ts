@@ -21,6 +21,24 @@ describe('HomeScreenViewModel', () => {
     services = fakeServices()
   })
 
+  it('hides anime in the continue row and ranks the next visible title', async () => {
+    const anime = { ...item(9), genres: [{ id: 25, title: 'Аниме' }] }
+
+    services.api.watchingSerials.mockResolvedValue([anime, item(2)])
+    services.api.shelf.mockResolvedValue([anime, ...items(10, 10)])
+    const vm = new HomeScreenViewModel(services)
+    const top = vm.shelves.find((s) => s.key === 'top-movie')!
+    const resume = vm.shelves.find((s) => s.key === CONTINUE_SHELF_KEY)!
+
+    await vi.waitFor(() => expect(top.query.isSuccess && resume.query.isSuccess).toBe(true))
+    expect(vm.itemsOf(resume).map((entry) => entry.id)).toEqual([9, 2])
+
+    services.settings.toggle('hideAnime')
+    expect(vm.itemsOf(resume).map((entry) => entry.id)).toEqual([2])
+    expect(vm.itemsOf(top).map((entry) => entry.id)).toEqual(items(10, 10).map((entry) => entry.id))
+    vm.dispose()
+  })
+
   it('lays the shelves out in the fixed order with their titles and links', () => {
     const vm = new HomeScreenViewModel(services)
 
@@ -61,7 +79,7 @@ describe('HomeScreenViewModel', () => {
     ])
     expect(services.api.items).toHaveBeenCalledWith({ quality: 4, sort: 'created-' }, expect.any(AbortSignal))
 
-    const byKey = Object.fromEntries(vm.shelves.map((s) => [s.key, s.query.data]))
+    const byKey = Object.fromEntries(vm.shelves.map((s) => [s.key, vm.itemsOf(s)]))
 
     expect(byKey['top-movie']).toHaveLength(10)
     expect(byKey['top-serial']).toHaveLength(10)

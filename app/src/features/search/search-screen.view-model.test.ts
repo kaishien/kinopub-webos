@@ -67,6 +67,23 @@ describe('SearchScreenViewModel', () => {
     vm.dispose()
   })
 
+  it('skips consecutive pages of hidden anime and restores the cached titles when disabled', async () => {
+    services.storage.set('search-query', 'дюна')
+    services.settings.set('hideAnime', true)
+    services.api.search.mockImplementation(async (_q, pageNo) => ({
+      ...page([pageNo], pageNo, 3),
+      items: [pageNo === 3 ? item(3) : { ...item(pageNo), genres: [{ id: 25, title: 'Аниме' }] }],
+    }))
+    const vm = new SearchScreenViewModel(services)
+
+    await vi.waitFor(() => expect(vm.list.map((i) => i.id)).toEqual([3]))
+    expect(services.api.search.mock.calls.map(([, pageNo]) => pageNo)).toEqual([1, 2, 3])
+    services.settings.set('hideAnime', false)
+    expect(vm.list.map((i) => i.id)).toEqual([1, 2, 3])
+    expect(services.api.search).toHaveBeenCalledTimes(3)
+    vm.dispose()
+  })
+
   it('fetches the next page only while one remains', async () => {
     services.api.search.mockImplementation((_q: string, pageNo: number) =>
       Promise.resolve(pageNo === 2 ? page([3], 2, 2) : page([1, 2], 1, 2)),

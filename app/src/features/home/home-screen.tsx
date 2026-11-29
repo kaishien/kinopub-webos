@@ -33,7 +33,7 @@ export const HomeScreen = observer(function HomeScreen() {
           key={shelf.key}
           focusKey={`ROW-${shelf.key}`}
           title={shelf.title}
-          items={shelf.query.data ?? []}
+          items={vm.itemsOf(shelf)}
           moreLink={shelf.moreLink}
           ranked={shelf.ranked}
           progressOf={shelf.key === CONTINUE_SHELF_KEY ? continueProgress : undefined}

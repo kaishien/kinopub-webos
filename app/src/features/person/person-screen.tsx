@@ -15,7 +15,7 @@ export const PersonScreen = observer(function PersonScreen() {
   return (
     <Page hero title={vm.name} focusKey={`PAGE-person-${role}-${name}`} initialFocusKey="GRID-person-0" ready={!vm.pages.isLoading}>
       <Status loading={vm.pages.isLoading} error={vm.pages.error?.message} onRetry={() => vm.pages.refetch()} />
-      {vm.pages.isSuccess && vm.list.length === 0 && <Empty>Ничего не нашлось.</Empty>}
+      {vm.pages.isSuccess && !vm.pages.hasNextPage && vm.list.length === 0 && <Empty>Ничего не нашлось.</Empty>}
       <Grid items={vm.list} focusKey="GRID-person" loading={vm.pages.isFetchingNextPage} onReachEnd={vm.loadMore} />
     </Page>
   )

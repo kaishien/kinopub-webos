@@ -9,7 +9,9 @@ export class NewEpisodesScreenViewModel {
   private readonly scope = new Scope()
   readonly serials: Query<ItemShort[]>
 
-  constructor({ api, queryClient }: Services) {
+  constructor(private readonly services: Services) {
+    const { api, queryClient } = services
+
     this.serials = new Query<ItemShort[]>({
       queryClient,
       abortSignal: this.scope.signal,
@@ -17,11 +19,11 @@ export class NewEpisodesScreenViewModel {
       queryFn: ({ signal }) => api.watchingSerials(1, signal),
       staleTime: 0,
     })
-    makeAutoObservable<this, 'scope'>(this, { scope: false, serials: false }, { autoBind: true })
+    makeAutoObservable<this, 'scope' | 'services'>(this, { scope: false, services: false, serials: false }, { autoBind: true })
   }
 
   get list(): ItemShort[] {
-    return (this.serials.data ?? []).filter((item) => (item.new ?? 0) > 0)
+    return this.services.settings.visibleItems(this.serials.data ?? []).filter((item) => (item.new ?? 0) > 0)
   }
 
   get isEmpty() {

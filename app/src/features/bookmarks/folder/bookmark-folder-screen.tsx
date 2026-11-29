@@ -29,12 +29,12 @@ export const BookmarkFolderScreen = observer(function BookmarkFolderScreen() {
           </Button>
         </FocusGroup>
       )}
-      {vm.pages.isSuccess && vm.list.length === 0 && <Empty>Папка пуста.</Empty>}
+      {vm.pages.isSuccess && !vm.pages.hasNextPage && vm.list.length === 0 && <Empty>Папка пуста.</Empty>}
       <Grid items={vm.list} focusKey="GRID-bm" loading={vm.pages.isFetchingNextPage} onReachEnd={vm.loadMore} />
       {vm.confirmOpen && (
         <Sheet title={`Удалить папку «${title}»?`} onClose={vm.cancelRemove} initialFocusKey="BM-confirm-cancel" returnFocusKey="BM-remove">
           <p className={styles.confirmHint}>
-            В ней {vm.list.length} {plural(vm.list.length, 'запись', 'записи', 'записей')}. Сами фильмы останутся в каталоге.
+            В ней {vm.itemCount} {plural(vm.itemCount, 'запись', 'записи', 'записей')}. Сами фильмы останутся в каталоге.
           </p>
           <SheetOption focusKey="BM-confirm-cancel" onPress={vm.cancelRemove}>
             Отмена

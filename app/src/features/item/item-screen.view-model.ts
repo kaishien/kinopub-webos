@@ -183,6 +183,10 @@ export class ItemScreenViewModel {
     })
   }
 
+  get similarItems(): ItemShort[] {
+    return this.services.settings.visibleItems(this.similar.data ?? [])
+  }
+
   get data(): Item | undefined {
     return this.item.data
   }

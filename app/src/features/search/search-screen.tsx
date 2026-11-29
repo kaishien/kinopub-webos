@@ -1,6 +1,7 @@
 import { observer } from 'mobx-react-lite'
 import { Grid } from '@/shared/ui/grid'
 import { Page } from '@/shared/ui/page'
+import { Status } from '@/shared/ui/status'
 import { useViewModel } from '@/shared/view-model/use-view-model'
 import { SEARCH_INPUT_FOCUS_KEY, SearchInput } from './search-input/search-input'
 import { SearchScreenViewModel } from './search-screen.view-model'
@@ -22,7 +23,8 @@ export const SearchScreen = observer(function SearchScreen() {
           Нажмите ОК, чтобы открыть клавиатуру, или микрофон на пульте, чтобы продиктовать. Результаты появляются по мере ввода.
         </div>
       )}
-      {vm.isEmptyResult && (
+      {vm.list.length === 0 && <Status error={vm.results.error?.message} onRetry={() => vm.results.refetch()} />}
+      {vm.isEmptyResult && !vm.results.error && (
         <Empty>По запросу «{vm.normalized}» ничего не нашлось. Попробуйте другое написание или оригинальное название.</Empty>
       )}
       <Grid items={vm.list} focusKey={GRID_FOCUS_KEY} loading={vm.results.isFetching} onReachEnd={vm.loadMore} />
