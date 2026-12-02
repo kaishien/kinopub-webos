@@ -1,7 +1,7 @@
 .progress {
   display: flex;
+  flex: 1;
   align-items: center;
-  margin-top: 40px;
   padding: 16px 0;
 }
 
