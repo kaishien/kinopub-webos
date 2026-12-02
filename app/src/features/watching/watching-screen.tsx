@@ -8,8 +8,8 @@ import { Empty } from '@/shared/ui/empty'
 
 export const WatchingScreen = observer(function WatchingScreen() {
   const vm = useViewModel((services) => new WatchingScreenViewModel(services))
-  const serials = vm.serials.data ?? []
-  const movies = vm.movies.data ?? []
+  const serials = vm.visibleSerials
+  const movies = vm.visibleMovies
 
   return (
     <Page

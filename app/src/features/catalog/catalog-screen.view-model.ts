@@ -1,11 +1,12 @@
 import { makeAutoObservable } from 'mobx'
 import { InfiniteQuery, Query } from 'mobx-tanstack-query'
-import type { Country, Genre, ItemShort, ItemsPage } from '@/services/api/api.types'
+import { ANIME_GENRE, type Country, type Genre, type ItemShort, type ItemsPage } from '@/services/api/api.types'
 import type { Services } from '@/services/services'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { DEFAULT_SORT, FILTER_ANY, QUALITY_OPTIONS, SORT_OPTIONS, yearOptions, type FilterKind, type FilterOption } from './filters'
 import { FRESH_TYPES, findSection, type CatalogSection } from './sections'
 import { nextPage } from '@/services/query/next-page'
+import { skipHiddenPages } from '@/services/query/skip-hidden-pages'
 
 interface FilterValues {
   sort: string
@@ -31,7 +32,7 @@ export class CatalogScreenViewModel {
   private readonly remember: (key: string, value: unknown) => void
 
   constructor(
-    services: Services,
+    private readonly services: Services,
     readonly sectionId: string,
     initial: { sort?: string; genre?: number },
     locationKey: string,
@@ -42,9 +43,19 @@ export class CatalogScreenViewModel {
     this.filter = focusMemory.state<FilterValues>(locationKey, 'filter') ?? { sort: initial.sort ?? DEFAULT_SORT, genre: initial.genre }
     this.freshType = focusMemory.state<string>(locationKey, 'freshType') ?? FRESH_TYPES[0].id
     this.remember = (key, value) => focusMemory.saveState(locationKey, key, value)
-    makeAutoObservable<this, 'scope' | 'years' | 'remember'>(
+    makeAutoObservable<this, 'scope' | 'years' | 'remember' | 'services'>(
       this,
-      { scope: false, section: false, sectionId: false, genres: false, countries: false, items: false, years: false, remember: false },
+      {
+        scope: false,
+        services: false,
+        section: false,
+        sectionId: false,
+        genres: false,
+        countries: false,
+        items: false,
+        years: false,
+        remember: false,
+      },
       { autoBind: true },
     )
 
@@ -68,7 +79,8 @@ export class CatalogScreenViewModel {
     })
     this.items = new InfiniteQuery<ItemsPage, Error, number>(queryClient, () => ({
       abortSignal: this.scope.signal,
-      queryKey: fresh ? ['fresh', this.freshType] : ['catalog', sectionId, { ...this.filter }],
+      enabled: !this.isHidden,
+      queryKey: fresh ? ['fresh', this.freshType] : ['catalog', sectionId, { ...this.activeFilter }],
       queryFn: ({ signal, pageParam }) =>
         fresh
           ? api.fresh(this.freshType, pageParam, signal)
@@ -76,7 +88,7 @@ export class CatalogScreenViewModel {
               {
                 type,
                 sort: this.filter.sort,
-                genre: genre ?? this.filter.genre,
+                genre: genre ?? this.activeFilter.genre,
                 quality: quality ?? this.filter.quality,
                 year: this.filter.year,
                 country: this.filter.country,
@@ -87,6 +99,21 @@ export class CatalogScreenViewModel {
       initialPageParam: 1,
       getNextPageParam: nextPage,
     }))
+    if (genre !== ANIME_GENRE) this.scope.defer(skipHiddenPages(this.items, services.settings, (page) => page.items))
+  }
+
+  get isHidden() {
+    return this.section.genre === ANIME_GENRE && this.services.settings.values.hideAnime
+  }
+
+  private get activeFilter(): FilterValues {
+    return this.services.settings.values.hideAnime && this.filter.genre === ANIME_GENRE ? { ...this.filter, genre: undefined } : this.filter
+  }
+
+  private get availableGenres(): Genre[] {
+    const genres = this.genres.data ?? []
+
+    return this.services.settings.values.hideAnime ? genres.filter((genre) => genre.id !== ANIME_GENRE) : genres
   }
 
   get title() {
@@ -99,7 +126,7 @@ export class CatalogScreenViewModel {
 
     const kinds: FilterKind[] = ['sort']
 
-    if (!this.section.genre && (this.genres.data?.length ?? 0) > 0) kinds.push('genre')
+    if (!this.section.genre && this.availableGenres.length > 0) kinds.push('genre')
     if (!this.section.quality) kinds.push('quality')
 
     kinds.push('year')
@@ -109,7 +136,9 @@ export class CatalogScreenViewModel {
   }
 
   get list(): ItemShort[] {
-    return this.items.data?.pages.flatMap((p) => p.items) ?? []
+    if (this.isHidden) return []
+
+    return this.services.settings.visibleItems(this.items.data?.pages.flatMap((p) => p.items) ?? [])
   }
 
   get error() {
@@ -121,7 +150,7 @@ export class CatalogScreenViewModel {
       case 'sort':
         return SORT_OPTIONS
       case 'genre':
-        return [{ value: undefined, title: 'Все' }, ...(this.genres.data ?? []).map((genre) => ({ value: genre.id, title: genre.title }))]
+        return [{ value: undefined, title: 'Все' }, ...this.availableGenres.map((genre) => ({ value: genre.id, title: genre.title }))]
       case 'quality':
         return QUALITY_OPTIONS
       case 'year':
@@ -135,15 +164,15 @@ export class CatalogScreenViewModel {
   }
 
   valueFor(kind: FilterKind): FilterValue {
-    return this.filter[kind]
+    return this.activeFilter[kind]
   }
 
   isNarrowed(kind: FilterKind) {
-    return kind !== 'sort' && this.filter[kind] !== undefined
+    return kind !== 'sort' && this.activeFilter[kind] !== undefined
   }
 
   activeIndex(kind: FilterKind) {
-    const index = this.options(kind).findIndex((option) => option.value === this.filter[kind])
+    const index = this.options(kind).findIndex((option) => option.value === this.activeFilter[kind])
 
     return index < 0 ? 0 : index
   }

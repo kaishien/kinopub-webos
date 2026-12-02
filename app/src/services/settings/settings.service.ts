@@ -1,6 +1,6 @@
 import { makeAutoObservable } from 'mobx'
 import { API_HOSTS, type ApiService } from '@/services/api/api.service'
-import type { StreamKind } from '@/services/api/api.types'
+import { ANIME_GENRE, type ItemShort, type StreamKind } from '@/services/api/api.types'
 import type { StorageService } from '@/services/storage/storage.service'
 
 export type QualityPreference = 'auto' | 'max' | '2160p' | '1080p' | '720p' | '480p'
@@ -11,6 +11,7 @@ export interface Settings {
   subtitlesByDefault: boolean
   autoplayNext: boolean
   hideContinueRow: boolean
+  hideAnime: boolean
   /** Play the muted trailer behind the item screen's hero. */
   trailerPreview: boolean
   /** '' means pick the host automatically */
@@ -23,11 +24,12 @@ const DEFAULTS: Settings = {
   subtitlesByDefault: false,
   autoplayNext: true,
   hideContinueRow: false,
+  hideAnime: false,
   trailerPreview: true,
   apiHost: '',
 }
 
-export type ToggleSetting = 'subtitlesByDefault' | 'autoplayNext' | 'hideContinueRow' | 'trailerPreview'
+export type ToggleSetting = 'subtitlesByDefault' | 'autoplayNext' | 'hideContinueRow' | 'hideAnime' | 'trailerPreview'
 
 const STORAGE_KEY = 'settings'
 
@@ -45,6 +47,17 @@ export class SettingsService {
 
   get hosts(): readonly string[] {
     return API_HOSTS
+  }
+
+  isItemVisible(item: ItemShort): boolean {
+    return (
+      !this.values.hideAnime ||
+      (item.type !== 'anime' && item.subtype !== 'anime' && !item.genres?.some((genre) => genre.id === ANIME_GENRE))
+    )
+  }
+
+  visibleItems(items: ItemShort[]): ItemShort[] {
+    return this.values.hideAnime ? items.filter(this.isItemVisible) : items
   }
 
   set<K extends keyof Settings>(key: K, value: Settings[K]) {

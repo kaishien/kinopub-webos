@@ -4,6 +4,7 @@ import type { ItemShort, ItemsPage } from '@/services/api/api.types'
 import type { Services } from '@/services/services'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { nextPage } from '@/services/query/next-page'
+import { skipHiddenPages } from '@/services/query/skip-hidden-pages'
 
 const MIN_QUERY_LENGTH = 2
 const STORAGE_KEY = 'search-query'
@@ -28,6 +29,7 @@ export class SearchScreenViewModel {
       initialPageParam: 1,
       getNextPageParam: nextPage,
     }))
+    this.scope.defer(skipHiddenPages(this.results, services.settings, (page) => page.items))
   }
 
   get normalized() {
@@ -35,11 +37,17 @@ export class SearchScreenViewModel {
   }
 
   get list(): ItemShort[] {
-    return this.results.data?.pages.flatMap((p) => p.items) ?? []
+    return this.services.settings.visibleItems(this.results.data?.pages.flatMap((p) => p.items) ?? [])
   }
 
   get isEmptyResult() {
-    return this.normalized.length >= MIN_QUERY_LENGTH && this.results.isFetched && !this.results.isFetching && this.list.length === 0
+    return (
+      this.normalized.length >= MIN_QUERY_LENGTH &&
+      this.results.isFetched &&
+      !this.results.isFetching &&
+      !this.results.hasNextPage &&
+      this.list.length === 0
+    )
   }
 
   setQuery(value: string) {

@@ -10,7 +10,9 @@ export class WatchingScreenViewModel {
   readonly serials: Query<ItemShort[]>
   readonly movies: Query<ItemShort[]>
 
-  constructor({ api, queryClient }: Services) {
+  constructor(private readonly services: Services) {
+    const { api, queryClient } = services
+
     this.serials = new Query<ItemShort[]>({
       queryClient,
       abortSignal: this.scope.signal,
@@ -25,7 +27,19 @@ export class WatchingScreenViewModel {
       queryFn: ({ signal }) => api.watchingMovies(signal),
       staleTime: 0,
     })
-    makeAutoObservable<this, 'scope'>(this, { scope: false, serials: false, movies: false }, { autoBind: true })
+    makeAutoObservable<this, 'scope' | 'services'>(
+      this,
+      { scope: false, services: false, serials: false, movies: false },
+      { autoBind: true },
+    )
+  }
+
+  get visibleSerials() {
+    return this.services.settings.visibleItems(this.serials.data ?? [])
+  }
+
+  get visibleMovies() {
+    return this.services.settings.visibleItems(this.movies.data ?? [])
   }
 
   get isLoading() {
@@ -33,7 +47,7 @@ export class WatchingScreenViewModel {
   }
 
   get isEmpty() {
-    return this.serials.isSuccess && this.movies.isSuccess && !this.serials.data?.length && !this.movies.data?.length
+    return this.serials.isSuccess && this.movies.isSuccess && !this.visibleSerials.length && !this.visibleMovies.length
   }
 
   get error() {
