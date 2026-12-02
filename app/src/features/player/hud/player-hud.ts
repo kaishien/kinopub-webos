@@ -11,6 +11,8 @@ export const HUD_MS = 4000
 export const PANEL_MS = 30000
 const FLASH_MS = 700
 const PAUSE_SCREEN_MS = 8000
+/** Magic Remote OK may arrive as both a click and an Enter key: one press, one toggle. */
+const OK_ECHO_MS = 300
 
 export interface PlayerHudOptions {
   playing: () => boolean
@@ -33,11 +35,13 @@ export class PlayerHud {
   private hudTimer: number | null = null
   private flashTimer: number | null = null
   private pauseTimer: number | null = null
+  private lastClickAt = -Infinity
+  private lastEnterAt = -Infinity
 
   constructor(private readonly options: PlayerHudOptions) {
-    makeAutoObservable<this, 'options' | 'hudTimer' | 'flashTimer' | 'pauseTimer'>(
+    makeAutoObservable<this, 'options' | 'hudTimer' | 'flashTimer' | 'pauseTimer' | 'lastClickAt' | 'lastEnterAt'>(
       this,
-      { options: false, hudTimer: false, flashTimer: false, pauseTimer: false },
+      { options: false, hudTimer: false, flashTimer: false, pauseTimer: false, lastClickAt: false, lastEnterAt: false },
       { autoBind: true },
     )
     this.show()
@@ -92,6 +96,15 @@ export class PlayerHud {
     this.show()
   }
 
+  onPointerClick() {
+    if (this.panel || this.options.error() || this.options.nextUp.visible) return
+    if (performance.now() - this.lastEnterAt < OK_ECHO_MS) return
+
+    this.lastClickAt = performance.now()
+    this.cancelPauseScreen()
+    this.options.togglePlay()
+  }
+
   schedulePauseScreen() {
     if (this.pauseTimer) clearTimeout(this.pauseTimer)
 
@@ -113,6 +126,12 @@ export class PlayerHud {
   onKey(event: KeyboardEvent): boolean {
     const back = RemoteService.isBack(event)
     const { nextUp, exit, togglePlay, seek } = this.options
+
+    if (event.keyCode === RemoteKey.Enter) {
+      if (performance.now() - this.lastClickAt < OK_ECHO_MS) return true
+
+      this.lastEnterAt = performance.now()
+    }
 
     nextUp.userActive()
     if (!this.options.playing()) this.schedulePauseScreen()

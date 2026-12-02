@@ -422,6 +422,10 @@ export class PlayerScreenViewModel {
     this.hud.onPointerMove()
   }
 
+  onPointerClick() {
+    this.hud.onPointerClick()
+  }
+
   seekToFraction(fraction: number) {
     if (this.playback.seekToFraction(fraction)) this.hud.show(HUD_MS, 'bar')
   }
