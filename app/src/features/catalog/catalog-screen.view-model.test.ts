@@ -16,16 +16,16 @@ const page = (ids: number[], current: number, total: number): ItemsPage => ({
   items: ids.map(item),
   pagination: { current, total, perpage: ids.length, total_items: 0 },
 })
+const drama = { id: 2, title: 'Драма' }
+const animeGenre = { id: 25, title: 'Аниме' }
+const animeSeries = { ...item(10), type: 'serial', genres: [drama, animeGenre] }
 
 describe('CatalogScreenViewModel', () => {
   let services: FakeServices
 
   beforeEach(() => {
     services = fakeServices()
-    services.api.genres.mockResolvedValue([
-      { id: 1, title: 'Боевик' },
-      { id: 2, title: 'Драма' },
-    ])
+    services.api.genres.mockResolvedValue([{ id: 1, title: 'Боевик' }, drama])
     services.api.countries.mockResolvedValue([{ id: 7, title: 'США' }])
     services.api.items.mockResolvedValue(page([1, 2], 1, 1))
     services.api.fresh.mockResolvedValue(page([10], 1, 1))
@@ -80,15 +80,115 @@ describe('CatalogScreenViewModel', () => {
     vm.dispose()
   })
 
-  it('skips the genre filter in a genre section and the quality filter in the 4K section', async () => {
-    const anime = new CatalogScreenViewModel(services, 'anime', {}, 'loc-anime')
+  it('hides anime in series, including mixed genres under other filters', async () => {
+    services.api.genres.mockResolvedValue([animeGenre, drama])
+    services.api.items.mockResolvedValue({ items: [animeSeries, { ...item(11), type: 'serial', genres: [drama] }] })
+    const vm = new CatalogScreenViewModel(services, 'serial', { genre: 25 }, 'loc-serial')
 
-    await vi.waitFor(() => expect(anime.kinds).toContain('country'))
-    expect(anime.kinds).toEqual(['sort', 'quality', 'year', 'country'])
+    await vi.waitFor(() => expect(vm.list.map((i) => i.id)).toEqual([11]))
+    expect(vm.filter.genre).toBeUndefined()
+    expect(vm.options('genre')).toEqual([
+      { value: undefined, title: 'Все' },
+      { value: 2, title: 'Драма' },
+    ])
+
+    vm.select('genre', 2)
+    vm.select('year', '2024')
+    await vi.waitFor(() => expect(vm.list.map((i) => i.id)).toEqual([11]))
+    expect(services.api.items).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'serial', genre: 2, year: '2024' }),
+      expect.any(AbortSignal),
+    )
+    expect(vm.items.hasNextPage).toBe(false)
+    vm.dispose()
+  })
+
+  it('skips anime-only pages on initial load and loadMore, resuming from the last server page', async () => {
+    services.api.items.mockImplementation(async ({ page: current = 1 }) => ({
+      ...page([], current, 6),
+      items: current === 2 || current === 5 ? [item(current)] : [animeSeries],
+    }))
+    const vm = new CatalogScreenViewModel(services, 'serial', { genre: 2 }, 'loc-pages')
+
+    await vi.waitFor(() => expect(vm.list.map((i) => i.id)).toEqual([2]))
+    vm.loadMore()
+    await vi.waitFor(() => expect(vm.list.map((i) => i.id)).toEqual([2, 5]))
+    vm.loadMore()
+    await vi.waitFor(() => expect(vm.items.hasNextPage).toBe(false))
+    expect(vm.list.map((i) => i.id)).toEqual([2, 5])
+    expect(services.api.items.mock.calls.map(([params]) => params.page)).toEqual([1, 2, 3, 4, 5, 6])
+    vm.dispose()
+  })
+
+  it('stops immediately when the server repeats a filtered-out page', async () => {
+    const repeated = { ...page([10], 1, 3), items: [animeSeries] }
+
+    services.api.items.mockResolvedValueOnce(repeated).mockResolvedValueOnce(repeated)
+    const vm = new CatalogScreenViewModel(services, 'serial', {}, 'loc-stuck')
+
+    await vi.waitFor(() => expect(vm.items.isLoading).toBe(false))
+    expect(vm.error).toContain('страниц')
+    expect(vm.list).toEqual([])
+    expect(services.api.items.mock.calls.map(([params]) => params.page)).toEqual([1, 2])
+    vm.dispose()
+  })
+
+  it('rejects a repeated non-empty page on loadMore and stops further grid requests', async () => {
+    services.api.items.mockResolvedValue(page([1], 1, 3))
+    const vm = new CatalogScreenViewModel(services, 'serial', {}, 'loc-repeat')
+
+    await vi.waitFor(() => expect(vm.list).toHaveLength(1))
+    vm.loadMore()
+    await vi.waitFor(() => expect(vm.items.isFetchingNextPage).toBe(false))
+    expect(vm.error).toContain('страниц')
+    expect(vm.list.map((i) => i.id)).toEqual([1])
+    vm.loadMore()
+    expect(services.api.items.mock.calls.map(([params]) => params.page)).toEqual([1, 2])
+    vm.dispose()
+  })
+
+  it('finishes with an empty result if every series is anime', async () => {
+    services.api.items.mockResolvedValue({ items: [animeSeries] })
+    const vm = new CatalogScreenViewModel(services, 'serial', {}, 'loc-empty')
+
+    await vi.waitFor(() => expect(vm.items.isSuccess).toBe(true))
+    expect(vm.list).toEqual([])
+    expect(vm.items.hasNextPage).toBe(false)
+    vm.dispose()
+  })
+
+  it('keeps anime in its own section, movie filters and fresh series', async () => {
+    const animeMovie = { ...item(12), genres: [animeGenre] }
+
+    services.api.genres.mockResolvedValue([animeGenre])
+    services.api.items.mockImplementation(async ({ type }) => ({ items: [type === 'movie' ? animeMovie : animeSeries] }))
+    services.api.fresh.mockResolvedValue({ items: [animeSeries] })
+    const own = new CatalogScreenViewModel(services, 'anime', {}, 'loc-anime')
+    const movies = new CatalogScreenViewModel(services, 'movie', { genre: 25 }, 'loc-movie')
+    const fresh = new CatalogScreenViewModel(services, 'fresh', {}, 'loc-fresh')
+
+    fresh.setFreshType('serial')
+    await vi.waitFor(() => expect([own.list, movies.list, fresh.list]).toEqual([[animeSeries], [animeMovie], [animeSeries]]))
+    expect(movies.options('genre')).toContainEqual({ value: 25, title: 'Аниме' })
+    own.dispose()
+    movies.dispose()
+    fresh.dispose()
+  })
+
+  it.each([
+    ['anime', 25],
+    ['cartoons', 23],
+  ] as const)('fixes the genre in %s without limiting the item type', async (section, genre) => {
+    const vm = new CatalogScreenViewModel(services, section, {}, 'loc-genre')
+
+    await vi.waitFor(() => expect(vm.kinds).toContain('country'))
+    expect(vm.kinds).toEqual(['sort', 'quality', 'year', 'country'])
     expect(services.api.genres).not.toHaveBeenCalled()
-    expect(services.api.items).toHaveBeenCalledWith(expect.objectContaining({ type: undefined, genre: 25 }), expect.any(AbortSignal))
-    anime.dispose()
+    expect(services.api.items).toHaveBeenCalledWith(expect.objectContaining({ type: undefined, genre }), expect.any(AbortSignal))
+    vm.dispose()
+  })
 
+  it('skips the quality filter in the 4K section', async () => {
     const uhd = new CatalogScreenViewModel(services, '4k', {}, 'loc-4k')
 
     await vi.waitFor(() => expect(uhd.kinds).toContain('genre'))

@@ -28,7 +28,7 @@ export const PairScreen = observer(function PairScreen() {
         </ol>
         {auth.pairingError && <p className={styles.pairError}>{auth.pairingError}</p>}
         <div className={styles.pairActions}>
-          <Button icon={<IconRefresh />} onPress={auth.startPairing} focusKey="PAIR-refresh">
+          <Button icon={<IconRefresh />} onPress={() => auth.startPairing()} focusKey="PAIR-refresh">
             Запросить новый код
           </Button>
           <Button onPress={() => setProxyOpen(true)} focusKey="PAIR-proxy">

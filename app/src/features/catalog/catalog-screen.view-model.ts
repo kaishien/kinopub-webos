@@ -4,6 +4,7 @@ import type { Country, Genre, ItemShort, ItemsPage } from '@/services/api/api.ty
 import type { Services } from '@/services/services'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { DEFAULT_SORT, FILTER_ANY, QUALITY_OPTIONS, SORT_OPTIONS, yearOptions, type FilterKind, type FilterOption } from './filters'
+import { loadFilteredPage, PaginationError } from './load-filtered-page'
 import { FRESH_TYPES, findSection, type CatalogSection } from './sections'
 import { nextPage } from '@/services/query/next-page'
 
@@ -39,7 +40,11 @@ export class CatalogScreenViewModel {
     const { api, queryClient, focusMemory } = services
 
     this.section = findSection(sectionId)
+    const { type, genre, excludeGenre, fresh, quality } = this.section
+
     this.filter = focusMemory.state<FilterValues>(locationKey, 'filter') ?? { sort: initial.sort ?? DEFAULT_SORT, genre: initial.genre }
+    if (excludeGenre !== undefined && this.filter.genre === excludeGenre) this.filter = { ...this.filter, genre: undefined }
+
     this.freshType = focusMemory.state<string>(locationKey, 'freshType') ?? FRESH_TYPES[0].id
     this.remember = (key, value) => focusMemory.saveState(locationKey, key, value)
     makeAutoObservable<this, 'scope' | 'years' | 'remember'>(
@@ -48,13 +53,12 @@ export class CatalogScreenViewModel {
       { autoBind: true },
     )
 
-    const { type, genre, fresh, quality } = this.section
-
     this.genres = new Query<Genre[]>({
       queryClient,
       abortSignal: this.scope.signal,
       queryKey: ['genres', type ?? ''],
       queryFn: ({ signal }) => api.genres(type === '3d' ? undefined : type, signal),
+      select: (genres) => genres.filter((g) => g.id !== excludeGenre),
       staleTime: Infinity,
       enabled: !genre && !fresh,
     })
@@ -69,21 +73,14 @@ export class CatalogScreenViewModel {
     this.items = new InfiniteQuery<ItemsPage, Error, number>(queryClient, () => ({
       abortSignal: this.scope.signal,
       queryKey: fresh ? ['fresh', this.freshType] : ['catalog', sectionId, { ...this.filter }],
-      queryFn: ({ signal, pageParam }) =>
-        fresh
-          ? api.fresh(this.freshType, pageParam, signal)
-          : api.items(
-              {
-                type,
-                sort: this.filter.sort,
-                genre: genre ?? this.filter.genre,
-                quality: quality ?? this.filter.quality,
-                year: this.filter.year,
-                country: this.filter.country,
-                page: pageParam,
-              },
-              signal,
-            ),
+      queryFn: ({ signal, pageParam }) => {
+        if (fresh) return api.fresh(this.freshType, pageParam, signal)
+
+        const params = { type, ...this.filter, genre: genre ?? this.filter.genre, quality: quality ?? this.filter.quality }
+        const fetchPage = (page: number) => api.items({ ...params, page }, signal)
+
+        return excludeGenre === undefined ? fetchPage(pageParam) : loadFilteredPage(pageParam, excludeGenre, fetchPage)
+      },
       initialPageParam: 1,
       getNextPageParam: nextPage,
     }))
@@ -174,6 +171,7 @@ export class CatalogScreenViewModel {
   }
 
   loadMore() {
+    if (this.items.error instanceof PaginationError) return
     if (this.items.hasNextPage && !this.items.isFetchingNextPage) void this.items.fetchNextPage()
   }
 

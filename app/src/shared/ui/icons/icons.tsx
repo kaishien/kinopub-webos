@@ -149,6 +149,12 @@ export const IconNew = (p: Props) => (
     <path d="M9.5 14.5v-5l5 5v-5" />
   </svg>
 )
+export const IconCartoons = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M5 9C.5 8 1 2 5 2c2 0 3 1 3.5 3a10 10 0 0 1 7 0C16 3 17 2 19 2c4 0 4.5 6 0 7 1 1.5 1.5 3 1.5 5 0 4.5-4 7.5-8.5 7.5S3.5 18.5 3.5 14c0-2 .5-3.5 1.5-5Z" />
+    <path d="M9 11v1m6-1v1m-4 3h2l-1 1zM10 17q2 2 4 0" />
+  </svg>
+)
 export const IconAnime = (p: Props) => (
   <svg {...base(p)}>
     <path d="M3 12c0-5 4-9 9-9s9 4 9 9-4 9-9 9-9-4-9-9z" />

@@ -1,10 +1,13 @@
 import { UHD_QUALITY } from '@/services/api/api.types'
 
+const ANIME_GENRE = 25
+
 export interface CatalogSection {
   id: string
   title: string
   type?: string
   genre?: number
+  excludeGenre?: number
   /** 4K is the `UHD_QUALITY` quality filter, not a separate type. */
   quality?: number
   fresh?: boolean
@@ -13,8 +16,9 @@ export interface CatalogSection {
 export const CATALOG_SECTIONS: CatalogSection[] = [
   { id: 'fresh', title: 'Новинки', fresh: true },
   { id: 'movie', title: 'Фильмы', type: 'movie' },
-  { id: 'serial', title: 'Сериалы', type: 'serial' },
-  { id: 'anime', title: 'Аниме', genre: 25 },
+  { id: 'serial', title: 'Сериалы', type: 'serial', excludeGenre: ANIME_GENRE },
+  { id: 'cartoons', title: 'Мультфильмы', genre: 23 },
+  { id: 'anime', title: 'Аниме', genre: ANIME_GENRE },
   { id: 'concert', title: 'Концерты', type: 'concert' },
   { id: 'documovie', title: 'Докуфильмы', type: 'documovie' },
   { id: 'docuserial', title: 'Докусериалы', type: 'docuserial' },

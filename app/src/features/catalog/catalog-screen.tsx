@@ -34,13 +34,7 @@ const CatalogContent = observer(function CatalogContent({ type }: { type: string
 
   return (
     <>
-      <Page
-        hero
-        title={vm.title}
-        focusKey={`PAGE-catalog-${type}`}
-        initialFocusKey={`GRID-${type}-0`}
-        ready={vm.list.length > 0 || vm.items.isError}
-      >
+      <Page hero title={vm.title} focusKey={`PAGE-catalog-${type}`} initialFocusKey={`GRID-${type}-0`} ready={!vm.items.isLoading}>
         <CatalogToolbar vm={vm} />
         {vm.list.length === 0 && <Status loading={vm.items.isLoading} error={vm.error} onRetry={() => vm.items.refetch()} />}
         {vm.items.isSuccess && vm.list.length === 0 && <Empty>Под эти фильтры ничего не подходит.</Empty>}
