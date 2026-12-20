@@ -30,6 +30,18 @@ describe('GlideDetector', () => {
     expect(detector.step()).toBe(false)
   })
 
+  it('bounds the duration even when focus changes arrive in bursts or near the end of the glide window', () => {
+    const detector = new GlideDetector()
+
+    detector.step()
+    vi.advanceTimersByTime(70)
+    expect(detector.step()).toBe(true)
+    expect(detector.durationMs).toBe(KEY_REPEAT_MS)
+    vi.advanceTimersByTime(250)
+    expect(detector.step()).toBe(true)
+    expect(detector.durationMs).toBe(200)
+  })
+
   it('measures from the last step, not from the first', () => {
     const detector = new GlideDetector()
 

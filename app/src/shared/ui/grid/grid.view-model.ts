@@ -19,6 +19,9 @@ export class GridViewModel {
   items: ItemShort[]
   root: HTMLDivElement | null = null
   readonly list: VirtualList
+  private windowOffset = 0
+  private pendingWindow: number | undefined
+  private readonly stopWindow: () => void
   private readonly step: number
   /** Captured once at construction: screens must pass stable view-model methods. */
   private readonly callbacks: GridCallbacks
@@ -34,17 +37,29 @@ export class GridViewModel {
   ) {
     this.items = items
     this.callbacks = callbacks
-    makeAutoObservable<this, 'page' | 'callbacks' | 'step' | 'stopPrefetch'>(
+    makeAutoObservable<this, 'page' | 'callbacks' | 'step' | 'stopPrefetch' | 'stopWindow' | 'pendingWindow'>(
       this,
-      { items: observable.ref, page: false, list: false, columns: false, callbacks: false, step: false, stopPrefetch: false },
+      {
+        items: observable.ref,
+        page: false,
+        list: false,
+        columns: false,
+        callbacks: false,
+        step: false,
+        stopPrefetch: false,
+        stopWindow: false,
+        pendingWindow: false,
+      },
       { autoBind: true },
     )
     this.step = rowStep
+    this.windowOffset = this.localOffset
+    this.stopWindow = reaction(() => this.localOffset, this.moveWindow)
     this.list = new VirtualList({
       count: () => this.rows,
       step: this.step,
       viewport: page.viewport,
-      offset: () => this.localOffset,
+      offset: () => this.windowOffset,
       overscan: 2,
     })
     let cancel: (() => void) | undefined
@@ -81,9 +96,26 @@ export class GridViewModel {
   }
 
   get firstVisible() {
-    const row = Math.ceil(this.localOffset / this.step)
+    const row = Math.ceil(this.windowOffset / this.step)
 
     return Math.min(row * this.columns, Math.max(0, this.count - 1))
+  }
+
+  private moveWindow(offset: number) {
+    if (this.pendingWindow !== undefined) cancelIdleCallback(this.pendingWindow)
+
+    this.pendingWindow = undefined
+
+    // Two overscan rows cover the moving viewport and the next focus target.
+    // Mount the new offscreen row after the focus/transform commit, at most one row behind.
+    if (this.page.glideMs && Math.abs(offset - this.windowOffset) === this.step) {
+      this.pendingWindow = requestIdleCallback(() => {
+        this.pendingWindow = undefined
+        this.windowOffset = offset
+      })
+    } else {
+      this.windowOffset = offset
+    }
   }
 
   setRoot(el: HTMLDivElement | null) {
@@ -110,6 +142,9 @@ export class GridViewModel {
   }
 
   dispose() {
+    this.stopWindow()
+    if (this.pendingWindow !== undefined) cancelIdleCallback(this.pendingWindow)
+
     this.stopPrefetch()
     this.list.dispose()
     this.root = null

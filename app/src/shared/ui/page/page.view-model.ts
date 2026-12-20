@@ -7,8 +7,8 @@ const WHEEL_STEP = 240
 
 export class PageViewModel {
   offset: number
-  /** True while an arrow is held: scrolling then moves linearly, in step with key repeats. */
-  gliding = false
+  /** Only consecutive steps in the same direction use a linear transition. */
+  glideMs: number | undefined = undefined
   /** Deliberately not observable. */
   initialFocusPlaced = false
   private stack: HTMLElement | null = null
@@ -60,7 +60,7 @@ export class PageViewModel {
     if (!this.pinned && next > 0 && stackBottom - elementBottom < this.viewport / 3) next = Math.max(next, stackBottom - this.viewport)
     if (next === this.offset) return
 
-    this.gliding = this.glide.step()
+    this.glideMs = this.glide.step(Math.sign(next - this.offset)) ? this.glide.durationMs : undefined
     this.offset = next
   }
 
@@ -73,7 +73,8 @@ export class PageViewModel {
 
     if (next === this.offset) return
 
-    this.gliding = false
+    this.glide.reset()
+    this.glideMs = undefined
     this.offset = next
   }
 

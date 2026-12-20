@@ -98,7 +98,13 @@ export const Page = observer(function Page({
       >
         {hero && <PageHero title={title} />}
         <div className={styles.pageViewport} onWheel={(event) => vm.scrollBy(event.deltaY)}>
-          <div className={cx(styles.pageScroll, vm.gliding && styles.isGliding)} style={{ transform: `translateY(-${vm.offset}px)` }}>
+          <div
+            className={styles.pageScroll}
+            style={{
+              transform: `translateY(-${vm.offset}px)`,
+              transition: vm.glideMs ? `transform ${vm.glideMs}ms linear` : undefined,
+            }}
+          >
             <div className={styles.pageStack} ref={vm.setStack}>
               {children}
             </div>

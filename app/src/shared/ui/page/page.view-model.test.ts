@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PageViewModel } from './page.view-model'
 
 function page(stackHeight: number, viewport = 1080) {
@@ -11,6 +11,39 @@ function page(stackHeight: number, viewport = 1080) {
 }
 
 describe('PageViewModel.reveal', () => {
+  it('tracks actual row changes and starts fresh after a reversal, wheel input or pause', () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const vm = new PageViewModel(24, 0, 770, true)
+    const stack = { offsetHeight: 6000 } as HTMLElement
+    const focus = (index: number) => vm.reveal({ offsetTop: index * 405, offsetHeight: 377, offsetParent: stack } as unknown as HTMLElement)
+
+    vm.setStack(stack)
+    focus(1)
+    expect(vm.glideMs).toBeUndefined()
+    vi.advanceTimersByTime(80)
+    focus(1)
+    vi.advanceTimersByTime(85)
+    focus(2)
+    expect(vm.glideMs).toBe(181)
+    vi.advanceTimersByTime(150)
+    focus(3)
+    expect(vm.glideMs).toBe(166)
+    vi.advanceTimersByTime(150)
+    focus(2)
+    expect(vm.glideMs).toBeUndefined()
+    vi.advanceTimersByTime(150)
+    focus(1)
+    expect(vm.glideMs).toBe(166)
+    vm.scrollBy(100)
+    expect(vm.glideMs).toBeUndefined()
+    vi.advanceTimersByTime(150)
+    focus(1)
+    expect(vm.glideMs).toBeUndefined()
+    vi.advanceTimersByTime(260)
+    focus(0)
+    expect(vm.glideMs).toBeUndefined()
+  })
+
   it('does not scroll for focus taken by the pointer', () => {
     let pointer = false
     const vm = new PageViewModel(120, 0, 1080, false, () => pointer)
