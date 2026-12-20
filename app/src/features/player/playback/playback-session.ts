@@ -25,7 +25,7 @@ export interface PlaybackSessionOptions {
 const QUALITY_ORDER: VideoQuality[] = ['2160p', '1080p', '720p', '480p']
 const SEEK_STEP_MIN = 10
 const SEEK_STEP_MAX = 120
-const SEEK_COMMIT_MS = 500
+const SEEK_COMMIT_MS = 180
 const FAILED_MESSAGE =
   'Видео не воспроизводится: не помогли ни смена качества, ни обновление ссылок, ни запасной способ. Проверьте интернет и попробуйте ещё раз.'
 
@@ -46,6 +46,7 @@ export class PlaybackSession {
   private seekTimer: number | null = null
   private wantsToPlay = true
   private linksRefreshed = false
+  private autoStepRequested = false
   /** Survives the element's currentTime resetting during a source restart. */
   private position: number
   private readonly watchdog: StallWatchdog
@@ -260,6 +261,7 @@ export class PlaybackSession {
 
   private onPlaying() {
     this.buffering = false
+    this.autoStepRequested = false
   }
 
   private onError() {
@@ -280,7 +282,8 @@ export class PlaybackSession {
     }
 
     this.options.onLoaded()
-    void el.play().catch(() => {})
+    if (this.wantsToPlay) void el.play().catch(() => {})
+    else this.buffering = false
   }
 
   private onEnded() {
@@ -309,9 +312,10 @@ export class PlaybackSession {
 
     if (!el || !el.duration) return false
 
-    const target = Math.max(0, Math.min(1, fraction)) * el.duration
+    this.seekPreview = Math.max(0, Math.min(1, fraction)) * el.duration
+    this.commitSeek()
 
-    return this.seekBy(target - (this.seekPreview ?? el.currentTime))
+    return true
   }
 
   seekBy(delta: number): boolean {
@@ -332,6 +336,9 @@ export class PlaybackSession {
   }
 
   private commitSeek() {
+    if (this.seekTimer) clearTimeout(this.seekTimer)
+
+    this.seekTimer = null
     const el = this.element
 
     if (el && this.seekPreview !== null) {
@@ -347,12 +354,13 @@ export class PlaybackSession {
 
   selectQuality(quality: QualityPreference) {
     this.error = ''
-    if (!this.usesManifest) {
+    const previousSrc = this.src
+
+    this.stream.setQuality(quality)
+    if (!this.usesManifest && this.src !== previousSrc) {
       this.resumeAt = this.element?.currentTime ?? this.time
       this.buffering = true
     }
-
-    this.stream.setQuality(quality)
   }
 
   private recover(reason: StallKind | StreamFailure) {
@@ -360,12 +368,15 @@ export class PlaybackSession {
 
     const at = this.position
     const network = reason === 'starved' || reason === 'network'
+    const auto = this.stream.quality === 'auto'
 
-    if (reason === 'starved' && this.usesManifest) {
+    // The automatic level may not change at all during an outage. Only nudge it once per stall.
+    if (reason === 'starved' && this.usesManifest && !(auto && this.autoStepRequested)) {
       const lower = this.stream.lowerQuality()
 
       if (lower) {
-        this.options.notify(`Медленная сеть — переключаю на ${lower}`)
+        this.autoStepRequested = auto
+        this.options.notify(`Медленная сеть — пробую ${lower}`)
         this.watchdog.reset()
 
         return

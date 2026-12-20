@@ -89,7 +89,7 @@ const PlayerContent = observer(function PlayerContent() {
           src={vm.src}
           data-subtitle-size={vm.subtitleSettings.size}
           data-subtitle-background={vm.subtitleSettings.background}
-          autoPlay
+          preload="auto"
           playsInline
           crossOrigin="anonymous"
         >

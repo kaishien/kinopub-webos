@@ -24,10 +24,11 @@ describe('NextUp', () => {
 
   describe('near-end offer', () => {
     it('stays hidden while the credits are far away', () => {
-      const { nextUp } = setup()
+      const { nextUp, options } = setup()
 
       nextUp.onTime(100, DURATION)
 
+      expect(options.hasNext).not.toHaveBeenCalled()
       expect(nextUp.phase).toBe('hidden')
       expect(nextUp.visible).toBe(false)
     })

@@ -212,19 +212,31 @@ export class ItemScreenViewModel {
     if (!item) return null
     if (item.seasons?.length) {
       const progress = this.services.playbackProgress
-      const episodes = item.seasons.flatMap((season) =>
-        season.episodes.map((video) => ({ video, season: season.number, resumeFrom: progress.resume(this.id, video) })),
-      )
-      const recent = progress.lastPlayed(this.id)
-      const index = episodes.findIndex(({ video }) => video.id === recent?.videoId)
+      let recent = progress.lastPlayed(this.id)
+      let next: { video: Video; season: number } | undefined
+      let last: Video | undefined
+      let lastSeason = 0
 
-      if (recent && index >= 0 && !recent.completed) return { ...episodes[index], resumeFrom: recent.time }
+      for (const season of item.seasons) {
+        for (const video of season.episodes) {
+          last = video
+          lastSeason = season.number
+          if (recent && video.id === recent.videoId) {
+            if (!recent.completed) return { video, season: season.number, resumeFrom: recent.time }
 
-      // After finishing a deliberately selected episode, continue forward rather than into skipped seasons.
-      const next = episodes.slice(index + 1).find(({ video }) => video.watched !== 1)
-      const last = episodes[episodes.length - 1]
+            // A completed selection supersedes unwatched episodes in skipped seasons.
+            next = undefined
+            recent = undefined
+          } else if (!next && video.watched !== 1) {
+            next = { video, season: season.number }
+            if (!recent) return { ...next, resumeFrom: progress.resume(this.id, video) }
+          }
+        }
+      }
 
-      return next ?? (last ? { ...last, resumeFrom: 0 } : null)
+      if (next) return { ...next, resumeFrom: progress.resume(this.id, next.video) }
+
+      return last ? { video: last, season: lastSeason, resumeFrom: 0 } : null
     }
 
     const video = item.videos?.find((v) => v.watched !== 1) ?? item.videos?.[0]

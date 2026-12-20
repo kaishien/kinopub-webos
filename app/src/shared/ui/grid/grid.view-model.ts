@@ -47,15 +47,22 @@ export class GridViewModel {
       offset: () => this.localOffset,
       overscan: 2,
     })
-    this.stopPrefetch = reaction(
+    let cancel: (() => void) | undefined
+    const stop = reaction(
       () => [this.list.lastIndex, this.items] as const,
       ([lastRow, list]) => {
         const from = (lastRow + 1) * columns
         const ahead = list.slice(from, from + IMAGE_AHEAD_ROWS * columns)
 
-        images.prefetch(ahead.map((item) => item.posters.medium))
+        cancel?.()
+        cancel = images.prefetch(ahead.map((item) => item.posters.medium))
       },
     )
+
+    this.stopPrefetch = () => {
+      stop()
+      cancel?.()
+    }
   }
 
   get count() {

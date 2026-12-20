@@ -18,7 +18,7 @@ const TOP_COUNT = 10
 
 export class HomeScreenViewModel {
   private readonly scope = new Scope()
-  readonly shelves: HomeShelf[]
+  private readonly allShelves: HomeShelf[]
 
   constructor(private readonly services: Services) {
     const { api, queryClient } = services
@@ -35,11 +35,12 @@ export class HomeScreenViewModel {
         abortSignal: this.scope.signal,
         queryKey: ['home', key],
         queryFn: ({ signal }) => fn(signal),
+        options: key === CONTINUE_SHELF_KEY ? () => ({ enabled: !services.settings.values.hideContinueRow }) : undefined,
       }),
       ...extra,
     })
 
-    this.shelves = [
+    this.allShelves = [
       shelf(CONTINUE_SHELF_KEY, 'Продолжить', (s) => api.watchingSerials(1, s)),
       shelf('fresh-movie', 'Новые фильмы', (s) => api.shelf('fresh', 'movie', s), {
         moreLink: link.catalog('movie', { sort: 'created-' }),
@@ -62,13 +63,19 @@ export class HomeScreenViewModel {
         moreLink: link.catalog('documovie', { sort: 'created-' }),
       }),
     ]
-    makeAutoObservable<this, 'scope' | 'services'>(this, { scope: false, services: false, shelves: false }, { autoBind: true })
+    makeAutoObservable<this, 'scope' | 'services' | 'allShelves'>(
+      this,
+      { scope: false, services: false, allShelves: false },
+      { autoBind: true },
+    )
+  }
+
+  get shelves(): HomeShelf[] {
+    return this.services.settings.values.hideContinueRow ? this.allShelves.filter((s) => s.key !== CONTINUE_SHELF_KEY) : this.allShelves
   }
 
   get visibleShelves(): HomeShelf[] {
-    const hideContinue = this.services.settings.values.hideContinueRow
-
-    return this.shelves.filter((s) => (s.query.data?.length ?? 0) > 0 && !(hideContinue && s.key === CONTINUE_SHELF_KEY))
+    return this.shelves.filter((s) => (s.query.data?.length ?? 0) > 0)
   }
 
   get isLoading() {

@@ -12,18 +12,39 @@ export type ResizeResponse = { id: number; blob: Blob } | { id: number; error: s
 
 declare const self: DedicatedWorkerGlobalScope
 
-self.addEventListener('message', (event: MessageEvent<ResizeRequest>) => {
+const active = new Map<number, AbortController>()
+
+self.addEventListener('message', async ({ data }: MessageEvent<ResizeRequest | { cancel: number }>) => {
+  if ('cancel' in data) {
+    active.get(data.cancel)?.abort()
+
+    return
+  }
+
+  const controller = new AbortController()
+
+  active.set(data.id, controller)
+  const response = await resize(data, controller.signal)
+
+  active.delete(data.id)
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- worker postMessage takes no targetOrigin
-  void resize(event.data).then((response) => self.postMessage(response))
+  if (!controller.signal.aborted) self.postMessage(response)
 })
 
-async function resize({ id, url, width, quality }: ResizeRequest): Promise<ResizeResponse> {
+async function resize({ id, url, width, quality }: ResizeRequest, signal: AbortSignal): Promise<ResizeResponse> {
   try {
-    const response = await fetch(url)
+    const response = await fetch(url, { signal })
 
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
 
     const bitmap = await createImageBitmap(await response.blob(), { resizeWidth: width, resizeQuality: 'medium' })
+
+    if (signal.aborted) {
+      bitmap.close()
+
+      return { id, error: 'Aborted' }
+    }
+
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
 
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0)

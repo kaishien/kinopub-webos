@@ -3,6 +3,8 @@ import { StallWatchdog, type StallKind } from './stall-watchdog'
 
 interface FakeElement {
   currentTime: number
+  readyState: number
+  paused: boolean
   ended: boolean
   seeking: boolean
   ranges: Array<[number, number]>
@@ -12,6 +14,8 @@ interface FakeElement {
 function fakeElement(): FakeElement {
   const el: FakeElement = {
     currentTime: 0,
+    readyState: 4,
+    paused: false,
     ended: false,
     seeking: false,
     ranges: [],
@@ -148,9 +152,37 @@ describe('StallWatchdog', () => {
 
     el.currentTime = 100
     el.ranges = [[90, 130]]
-    freezeUntilStall()
+    vi.advanceTimersByTime(7000)
+    expect(onStall).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1000)
 
     expect(onStall).toHaveBeenCalledWith('stuck')
+  })
+
+  it('requires continuous readiness before shortening the wait', () => {
+    const { el, onStall } = setup()
+
+    el.currentTime = 100
+    el.ranges = [[90, 130]]
+    vi.advanceTimersByTime(5000)
+    el.readyState = 2
+    vi.advanceTimersByTime(1000)
+    el.readyState = 4
+    vi.advanceTimersByTime(6000)
+    expect(onStall).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1000)
+    expect(onStall).toHaveBeenCalledOnce()
+  })
+
+  it('allows the full network timeout when seeking, paused or waiting across a gap', () => {
+    for (const state of [{ seeking: true }, { paused: true }, { ranges: [[102, 130]] }]) {
+      const { el, onStall, watchdog } = setup()
+
+      Object.assign(el, { currentTime: 100, ranges: [[90, 130]] }, state)
+      vi.advanceTimersByTime(STALL_MS)
+      expect(onStall).not.toHaveBeenCalled()
+      watchdog.dispose()
+    }
   })
 
   it('reports stuck when the buffer continues past a gap ahead of the position', () => {

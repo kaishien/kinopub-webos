@@ -19,6 +19,7 @@ interface WatchProgressOptions {
 
 export class WatchProgress {
   private lastMarkAt = 0
+  private lastSecond = -1
   private markedWatched = false
 
   constructor(private readonly options: WatchProgressOptions) {}
@@ -30,9 +31,15 @@ export class WatchProgress {
 
     if (!current || at === undefined || isTrailer) return
 
-    const sync = force || Date.now() - this.lastMarkAt >= MARK_INTERVAL_MS
+    const now = Date.now()
+    const sync = force || now - this.lastMarkAt >= MARK_INTERVAL_MS
+    const second = Math.floor(at)
 
-    if (sync) this.lastMarkAt = Date.now()
+    // Keep subsecond precision on pause/exit, but avoid rewriting the journal on every timeupdate.
+    if (!sync && second === this.lastSecond) return
+
+    this.lastSecond = second
+    if (sync) this.lastMarkAt = now
 
     progress.record(itemId, current, at, season() || undefined, sync)
   }

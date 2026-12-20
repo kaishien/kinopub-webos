@@ -232,6 +232,18 @@ describe('ItemScreenViewModel', () => {
     vm.dispose()
   })
 
+  it('looks up progress only for the chosen episode of a long series', () => {
+    const episodes = Array.from({ length: 1000 }, (_, i) => video(i + 1, i + 1, 1, { watched: i < 980 ? 1 : 0 }))
+    const resume = vi.spyOn(services.playbackProgress, 'resume')
+
+    services.queryClient.setQueryData(['item', 1], { ...serial(), seasons: [season(1, episodes)] })
+    const vm = new ItemScreenViewModel(services, 1)
+
+    expect(vm.next?.video.id).toBe(981)
+    expect(resume).toHaveBeenCalledOnce()
+    vm.dispose()
+  })
+
   it('continues S3E2 and selects season 3 after Back, acknowledgement and stale metadata refresh', async () => {
     const item = threeSeasonSerial()
     const chosen = item.seasons![2].episodes[1]

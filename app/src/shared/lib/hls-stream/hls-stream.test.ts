@@ -30,6 +30,18 @@ describe('HlsStream', () => {
   })
 
   describe('lifecycle', () => {
+    it('reuses the worker URL across restarts and releases it on dispose', () => {
+      const { stream, hls } = playing('auto')
+
+      expect(hls.config.enableWorker).toBe(true)
+      expect(hls.config.workerPath).toBe('blob:hls-worker')
+      stream.restart(URL1, 25)
+      expect(URL.createObjectURL).toHaveBeenCalledOnce()
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+      stream.dispose()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:hls-worker')
+    })
+
     it('installs the playlist transport without replacing the segment loader', () => {
       const stream = new HlsStream('auto', () => null)
 
@@ -178,14 +190,14 @@ describe('HlsStream', () => {
     it('max pins the top level as soon as the manifest is parsed', () => {
       const { stream, hls } = playing('max', [480, 720, 1080])
 
-      expect(hls.currentLevel).toBe(2)
+      expect(hls.loadLevel).toBe(2)
       expect(stream.variant?.quality).toBe('1080p')
     })
 
     it('a fixed preference pins the matching level', () => {
       const { stream, hls } = playing('720p', [2160, 1080, 720, 480])
 
-      expect(hls.currentLevel).toBe(2)
+      expect(hls.loadLevel).toBe(2)
       expect(stream.variant?.quality).toBe('720p')
     })
 
@@ -198,16 +210,18 @@ describe('HlsStream', () => {
       const { stream, hls } = playing('480p', [2160, 1080])
 
       expect(stream.variant?.quality).toBe('1080p')
-      expect(hls.currentLevel).toBe(1)
+      expect(hls.loadLevel).toBe(1)
     })
 
-    it('setQuality switches the level on the fly', () => {
+    it('switches at a fragment boundary without forcing a full buffer flush', () => {
       const { stream, hls } = playing('max')
 
       stream.setQuality('480p')
-      expect(hls.currentLevel).toBe(3)
+      expect(hls.nextLevel).toBe(3)
+      expect(hls.currentLevel).toBe(-1)
 
       stream.setQuality('auto')
+      expect(hls.nextLevel).toBe(-1)
       expect(hls.currentLevel).toBe(-1)
     })
 
@@ -219,7 +233,7 @@ describe('HlsStream', () => {
       stream.setQuality('1080p')
       FakeHls.last.parseManifest([2160, 1080, 720])
 
-      expect(FakeHls.last.currentLevel).toBe(1)
+      expect(FakeHls.last.loadLevel).toBe(1)
     })
 
     it('has no variant before the manifest', () => {
@@ -236,7 +250,7 @@ describe('HlsStream', () => {
 
       expect(stream.lowerQuality()).toBe('1080p')
       expect(stream.quality).toBe('1080p')
-      expect(hls.currentLevel).toBe(1)
+      expect(hls.nextLevel).toBe(1)
 
       expect(stream.lowerQuality()).toBe('720p')
       expect(stream.lowerQuality()).toBe('480p')
@@ -249,13 +263,17 @@ describe('HlsStream', () => {
       expect(stream.quality).toBe('480p')
     })
 
-    it('steps below the level hls.js was playing in auto', () => {
+    it('requests a lower fragment without leaving Auto', () => {
       const { stream, hls } = playing('auto')
 
       hls.emit(FakeEvents.LEVEL_SWITCHED, { level: 1 })
 
       expect(stream.lowerQuality()).toBe('720p')
-      expect(hls.currentLevel).toBe(2)
+      expect(hls.nextAutoLevel).toBe(2)
+      expect(hls.nextLevel).toBe(-1)
+      expect(stream.quality).toBe('auto')
+      hls.emit(FakeEvents.LEVEL_SWITCHED, { level: 0 })
+      expect(stream.variant?.quality).toBe('2160p')
     })
 
     it('skips duplicate heights of the same quality', () => {

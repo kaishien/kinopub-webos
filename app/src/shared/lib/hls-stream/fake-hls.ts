@@ -48,6 +48,8 @@ export class FakeHls {
   static reset() {
     FakeHls.instances = []
     FakeHls.supported = true
+    URL.createObjectURL = vi.fn(() => 'blob:hls-worker')
+    URL.revokeObjectURL = vi.fn()
   }
 
   /** The most recently constructed instance, which is the one `HlsStream` drives. */
@@ -61,6 +63,8 @@ export class FakeHls {
 
   levels: FakeLevel[] = []
   currentLevel = -1
+  loadLevel = -1
+  nextAutoLevel = -1
   nextLevel = -1
   audioTrack = -1
   subtitleTrack = -1

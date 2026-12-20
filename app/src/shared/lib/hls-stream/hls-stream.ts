@@ -11,6 +11,7 @@ import Hls, {
   type SubtitleTracksUpdatedData,
   type SubtitleTrackSwitchData,
 } from 'hls.js'
+import workerSource from 'hls.js/dist/hls.worker.js?raw'
 import { makeAutoObservable, runInAction } from 'mobx'
 import type { VideoQuality } from '@/services/api/api.types'
 import type { QualityPreference } from '@/services/settings/settings.service'
@@ -65,6 +66,7 @@ export class HlsStream {
   failure: StreamFailure | null = null
 
   private hls: Hls | null = null
+  private workerUrl: string | null = null
   private element: HTMLVideoElement | null = null
   private url = ''
   private startPosition = -1
@@ -76,9 +78,21 @@ export class HlsStream {
     private readonly playlistRequest?: PlaylistRequest,
   ) {
     this.quality = quality
-    makeAutoObservable<this, 'hls' | 'element' | 'url' | 'startPosition' | 'networkRetries' | 'mediaRetries' | 'playlistRequest'>(
+    makeAutoObservable<
       this,
-      { hls: false, element: false, url: false, startPosition: false, networkRetries: false, mediaRetries: false, playlistRequest: false },
+      'hls' | 'workerUrl' | 'element' | 'url' | 'startPosition' | 'networkRetries' | 'mediaRetries' | 'playlistRequest'
+    >(
+      this,
+      {
+        hls: false,
+        workerUrl: false,
+        element: false,
+        url: false,
+        startPosition: false,
+        networkRetries: false,
+        mediaRetries: false,
+        playlistRequest: false,
+      },
       { autoBind: true },
     )
   }
@@ -130,18 +144,23 @@ export class HlsStream {
 
   lowerQuality(): VideoQuality | null {
     const current = this.variant?.quality
-    const lower = this.qualities.find((quality) => QUALITY_ORDER.indexOf(quality) > QUALITY_ORDER.indexOf(current ?? '2160p'))
+    const lower = this.sortedVariants.find((v) => QUALITY_ORDER.indexOf(v.quality) > QUALITY_ORDER.indexOf(current ?? '2160p'))
 
-    if (!lower) return null
+    if (!lower || !this.hls) return null
 
-    this.setQuality(lower)
+    // A one-fragment hint lets ABR climb again after the network recovers.
+    if (this.quality === 'auto') this.hls.nextAutoLevel = lower.level
+    else this.setQuality(lower.quality)
 
-    return lower
+    return lower.quality
   }
 
   setQuality(quality: QualityPreference) {
+    if (quality === this.quality) return
+
     this.quality = quality
-    this.applyQuality()
+    // nextLevel keeps the playing fragment. currentLevel flushes the entire buffer.
+    if (this.hls && this.variants.length) this.hls.nextLevel = this.level
   }
 
   setAudio(id: number) {
@@ -161,6 +180,9 @@ export class HlsStream {
     this.hls?.destroy()
     this.hls = null
     this.element = null
+    if (this.workerUrl) URL.revokeObjectURL(this.workerUrl)
+
+    this.workerUrl = null
   }
 
   private start() {
@@ -170,6 +192,8 @@ export class HlsStream {
 
     this.hls?.destroy()
     this.hls = null
+    this.variants = []
+    this.activeLevel = -1
     this.failure = null
     this.networkRetries = 0
     this.mediaRetries = 0
@@ -180,9 +204,12 @@ export class HlsStream {
       return
     }
 
+    // The ESM build needs an explicit worker. A blob works from the TV's file:// origin.
+    this.workerUrl ??= URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }))
     const hls = new Hls({
       pLoader: this.playlistRequest ? createPlaylistLoader(this.playlistRequest) : undefined,
-      enableWorker: false,
+      enableWorker: true,
+      workerPath: this.workerUrl,
       maxBufferLength: 40,
       backBufferLength: 30,
       startLevel: -1,
@@ -214,8 +241,7 @@ export class HlsStream {
     if (!hls) return
 
     this.variants = hls.levels.map(toVariant)
-    // No buffer before the first fragment, so pin the chosen level now; Auto starts low and climbs on its own.
-    this.applyQuality()
+    if (this.quality !== 'auto' && this.variants.length) hls.loadLevel = this.level
   }
 
   /** Audio tracks arrive separately from the manifest; drop unplayable ones and move off an unplayable default. */
@@ -257,14 +283,6 @@ export class HlsStream {
 
   private get level() {
     return this.quality === 'auto' ? -1 : (this.variant?.level ?? -1)
-  }
-
-  private applyQuality() {
-    const hls = this.hls
-
-    if (!hls || !this.variants.length) return
-
-    hls.currentLevel = this.level
   }
 
   private onError(data: ErrorData) {

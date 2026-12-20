@@ -10,7 +10,7 @@ const BACKDROP_WIDTH = 1280
 export class BackdropViewModel {
   layers: [string, string] = ['', '']
   top = 0
-  private wanted = ''
+  private loadController?: AbortController
   private timer: number | null = null
   private readonly stop: () => void
 
@@ -18,9 +18,9 @@ export class BackdropViewModel {
     ui: UiService,
     private readonly images: ImageService,
   ) {
-    makeAutoObservable<this, 'images' | 'wanted' | 'timer' | 'stop'>(
+    makeAutoObservable<this, 'images' | 'loadController' | 'timer' | 'stop'>(
       this,
-      { images: false, wanted: false, timer: false, stop: false },
+      { images: false, loadController: false, timer: false, stop: false },
       { autoBind: true },
     )
     this.stop = reaction(
@@ -31,7 +31,7 @@ export class BackdropViewModel {
   }
 
   private schedule(url: string) {
-    this.wanted = url
+    this.loadController?.abort()
     if (this.timer) clearTimeout(this.timer)
     if (!url) return
 
@@ -39,16 +39,18 @@ export class BackdropViewModel {
   }
 
   private async load(url: string) {
-    const src = await this.images.resized(url, BACKDROP_WIDTH)
+    this.loadController = new AbortController()
+    const { signal } = this.loadController
+    const src = await this.images.resized(url, BACKDROP_WIDTH, signal)
 
-    if (url !== this.wanted) return
+    if (signal.aborted || !src) return
 
     // Decode before showing so the crossfade starts from a ready image without a stutter.
     const image = new Image()
 
     image.src = src
     await image.decode().catch(() => {})
-    if (url === this.wanted) this.show(src)
+    if (!signal.aborted) this.show(src)
   }
 
   private show(src: string) {
@@ -62,6 +64,6 @@ export class BackdropViewModel {
 
   dispose() {
     this.stop()
-    if (this.timer) clearTimeout(this.timer)
+    this.schedule('')
   }
 }

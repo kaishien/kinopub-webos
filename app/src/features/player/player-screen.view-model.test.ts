@@ -500,7 +500,7 @@ describe('PlayerScreenViewModel', () => {
       expect(vm.shownTime).toBe(110)
       expect(el.currentTime).toBe(100)
 
-      vi.advanceTimersByTime(499)
+      vi.advanceTimersByTime(179)
       expect(el.currentTime).toBe(100)
 
       vi.advanceTimersByTime(1)
@@ -508,17 +508,21 @@ describe('PlayerScreenViewModel', () => {
       expect(vm.seekPreview).toBeNull()
     })
 
-    it('seekToFraction jumps to the clicked share of the video and clamps', async () => {
+    it('commits a pointer seek immediately, superseding pending key presses', async () => {
       const { vm, el } = await setup()
 
       el.currentTime = 100
       el.duration = 2400
+      vm.seekBy(10)
       vm.seekToFraction(0.5)
-      expect(vm.seekPreview).toBe(1200)
+      expect(el.currentTime).toBe(1200)
+      expect(vm.seekPreview).toBeNull()
+      vi.advanceTimersByTime(500)
+      expect(el.currentTime).toBe(1200)
       vm.seekToFraction(2)
-      expect(vm.seekPreview).toBe(2400)
+      expect(el.currentTime).toBe(2400)
       vm.seekToFraction(-1)
-      expect(vm.seekPreview).toBe(0)
+      expect(el.currentTime).toBe(0)
     })
 
     it('accelerates while keys repeat and resets the step after the commit', async () => {
@@ -886,7 +890,7 @@ describe('PlayerScreenViewModel', () => {
       vm.qualityOptions[2].select()
 
       expect(vm.stream.quality).toBe('720p')
-      expect(hls.currentLevel).toBe(1)
+      expect(hls.nextLevel).toBe(1)
       expect(vm.currentQuality).toBe('720p')
       expect(vm.qualityLabel).toBe('720p')
       expect(vm.qualityOptions.find((o) => o.active)?.key).toBe('720p')
@@ -900,6 +904,30 @@ describe('PlayerScreenViewModel', () => {
 
       hls.emit('hlsLevelSwitched', { level: 1 })
       expect(vm.qualityLabel).toBe('Авто · 1080p')
+    })
+
+    it.each(['http', 'hls4'] as const)('keeps a user pause through metadata reload in %s', async (stream) => {
+      const { vm, el } = await setup({}, { settings: { stream } })
+
+      el.paused = false
+      vm.togglePlay()
+      el.fire('pause')
+      vm.selectQuality('720p')
+      el.fire('loadedmetadata')
+      expect(el.play).not.toHaveBeenCalled()
+      expect(vm.buffering).toBe(false)
+      vm.togglePlay()
+      expect(el.play).toHaveBeenCalledOnce()
+      vm.dispose()
+    })
+
+    it('does not wait for new metadata when the selected quality maps to the same file', async () => {
+      const { vm, el } = await setup({ quality: 'max' }, { settings: { stream: 'http' } })
+
+      el.fire('playing')
+      vm.selectQuality('1080p')
+      expect(vm.buffering).toBe(false)
+      vm.dispose()
     })
 
     it('direct mode switches the file and resumes from the same position', async () => {
@@ -1061,6 +1089,17 @@ describe('PlayerScreenViewModel', () => {
       expect((await setup({ videoId: 301 }, { item: MOVIE })).vm.next).toBeNull()
     })
 
+    it('skips empty seasons and takes season numbers from the containing season', async () => {
+      const [first, second] = SERIAL.seasons!
+      const empty = { ...first, episodes: [] }
+      const item = { ...SERIAL, seasons: [empty, first, empty, { ...second, number: 5 }] }
+      const { vm } = await setup({ videoId: 103 }, { item })
+
+      expect(vm.season).toBe(1)
+      expect(vm.next).toMatchObject({ video: { id: 201 }, season: 5 })
+      vm.dispose()
+    })
+
     it('playNext replaces the route with the next episode and resets the autoplay chain on a manual choice', async () => {
       const { vm, router } = await setup({ videoId: 102, autoplayChain: 2 })
 
@@ -1171,6 +1210,30 @@ describe('PlayerScreenViewModel', () => {
       expect(services.api.markTime).toHaveBeenLastCalledWith(ITEM_ID, 116, 2, 1, expect.any(AbortSignal))
     })
 
+    it('journals once per playback second, preserving rewinds, pause and exit within the same second', async () => {
+      const { vm, el, services } = await setup()
+      const write = vi.spyOn(services.storage, 'set')
+
+      for (let tick = 0; tick < 40; tick++) {
+        el.currentTime = 100 + tick / 4
+        el.fire('timeupdate')
+      }
+
+      const saves = () => write.mock.calls.filter(([name]) => name === 'playback-progress').length
+
+      expect(saves()).toBe(10)
+      el.currentTime = 101.5
+      el.fire('timeupdate')
+      expect(saves()).toBe(11)
+      el.currentTime = 101.75
+      el.fire('pause')
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)?.time).toBe(101.75)
+      el.currentTime = 101.9
+      vm.attach(null)
+      vm.dispose()
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)?.time).toBe(101.9)
+    })
+
     it('sends no season for a movie', async () => {
       const { el, services } = await setup({ videoId: 301 }, { item: MOVIE })
 
@@ -1217,18 +1280,32 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('recovery', () => {
+    it('keeps Auto adaptive and does not keep requesting the same downshift during an outage', async () => {
+      const { vm, hls, services } = await manifestPlaying({ quality: 'auto' }, [480, 720, 1080])
+
+      hls.emit('hlsLevelSwitched', { level: 2 })
+      vi.advanceTimersByTime(STALL_MS)
+      expect(hls.nextAutoLevel).toBe(1)
+      expect(vm.stream.quality).toBe('auto')
+      vi.advanceTimersByTime(STALL_MS)
+      expect(services.api.item).toHaveBeenCalledTimes(2)
+      await settle()
+      expect(vm.stream.quality).toBe('auto')
+      vm.dispose()
+    })
+
     it('steps down the quality when the stream starves, then refreshes links, then falls back to the file, then gives up', async () => {
       const { vm, el, hls, services } = await manifestPlaying({ quality: 'max' }, [1080, 720, 480])
 
-      expect(hls.currentLevel).toBe(0)
+      expect(hls.loadLevel).toBe(0)
       el.currentTime = 250
       el.fire('timeupdate')
 
       vi.advanceTimersByTime(STALL_MS)
-      expect(hls.currentLevel).toBe(1)
+      expect(hls.nextLevel).toBe(1)
 
       vi.advanceTimersByTime(STALL_MS)
-      expect(hls.currentLevel).toBe(2)
+      expect(hls.nextLevel).toBe(2)
 
       vi.advanceTimersByTime(STALL_MS)
       expect(vm.buffering).toBe(true)
@@ -1384,9 +1461,9 @@ describe('PlayerScreenViewModel', () => {
       const seeking = await manifestPlaying()
 
       seeking.el.duration = 2400
-      for (let elapsed = 0; elapsed < STALL_MS * 2; elapsed += 400) {
+      for (let elapsed = 0; elapsed < STALL_MS * 2; elapsed += 120) {
         seeking.vm.seekBy(1)
-        vi.advanceTimersByTime(400)
+        vi.advanceTimersByTime(120)
       }
 
       expect(seeking.vm.seekPreview).not.toBeNull()
@@ -1637,6 +1714,25 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('dispose', () => {
+    it('stops updating the timeline while hidden and catches up when the HUD returns', async () => {
+      const { vm, el } = await setup()
+      const update = vi.fn()
+      const stop = reaction(() => vm.timeline, update)
+
+      el.duration = 2400
+      el.fire('durationchange')
+      vi.advanceTimersByTime(HUD_MS)
+      update.mockClear()
+      el.currentTime = 600
+      el.fire('timeupdate')
+      expect(update).not.toHaveBeenCalled()
+      vm.onPointerMove()
+      expect(update).toHaveBeenCalledOnce()
+      expect(vm.timeline).toEqual({ shownTime: 600, remaining: 1800, progress: 25 })
+      stop()
+      vm.dispose()
+    })
+
     it('releases the item query before invalidating its cache on exit', async () => {
       const { vm, services } = await setup()
       const requests = services.api.item.mock.calls.length

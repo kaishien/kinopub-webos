@@ -39,13 +39,14 @@ export class NextUp {
   }
 
   onTime(time: number, duration: number) {
-    if (duration < MIN_DURATION_S || !this.options.hasNext()) return
+    if (duration < MIN_DURATION_S) return
 
     const remaining = duration - time
 
     if (this.phase === 'credits' && remaining > CREDITS_S) this.hide()
     if (this.dismissed && remaining > CREDITS_S + REARM_S) this.dismissed = false
-    if (this.phase === 'hidden' && !this.dismissed && remaining <= CREDITS_S && remaining > 1) this.show('credits')
+    if (this.phase === 'hidden' && !this.dismissed && remaining <= CREDITS_S && remaining > 1 && this.options.hasNext())
+      this.show('credits')
   }
 
   onEnded(): boolean {

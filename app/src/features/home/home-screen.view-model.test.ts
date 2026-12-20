@@ -86,6 +86,24 @@ describe('HomeScreenViewModel', () => {
     vm.dispose()
   })
 
+  it('skips the hidden continue request on load and retry, then fetches when shown', async () => {
+    services.settings.set('hideContinueRow', true)
+    services.api.watchingSerials.mockResolvedValue(items(1))
+    services.api.shelf.mockResolvedValue([])
+    services.api.items.mockResolvedValue({ items: [] })
+    const vm = new HomeScreenViewModel(services)
+
+    await vi.waitFor(() => expect(vm.isLoading).toBe(false))
+    vm.retry()
+    await flush()
+    expect(services.api.watchingSerials).not.toHaveBeenCalled()
+
+    services.settings.set('hideContinueRow', false)
+    await vi.waitFor(() => expect(vm.firstShelfFocusKey).toBe('ROW-continue'))
+    expect(services.api.watchingSerials).toHaveBeenCalledOnce()
+    vm.dispose()
+  })
+
   it('is loading until the first shelf arrives and has no focus key while empty', async () => {
     let resolveContinue!: (value: ItemShort[]) => void
 

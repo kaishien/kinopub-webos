@@ -1,5 +1,6 @@
 const CHECK_MS = 1000
 const STALL_MS = 12000
+const DECODER_STALL_MS = 6000
 const MAX_BUFFERING_MS = 45000
 const STARVED_BUFFER_S = 2
 
@@ -18,6 +19,7 @@ export class StallWatchdog {
   private lastBufferEnd = -1
   private stalledAt = performance.now()
   private lastProgressAt = performance.now()
+  private frozenSince: number | null = null
   private readonly timer: number
 
   constructor(private readonly options: StallWatchdogOptions) {
@@ -25,6 +27,7 @@ export class StallWatchdog {
   }
 
   reset() {
+    this.frozenSince = null
     this.lastTime = -1
     this.lastBufferEnd = -1
     this.stalledAt = performance.now()
@@ -44,6 +47,7 @@ export class StallWatchdog {
       return
     }
     if (Math.abs(el.currentTime - this.lastTime) > 0.05) {
+      this.frozenSince = null
       this.lastTime = el.currentTime
       this.lastProgressAt = performance.now()
       this.stalledAt = this.lastProgressAt
@@ -61,7 +65,13 @@ export class StallWatchdog {
 
     this.lastBufferEnd = end
 
-    if (now - this.lastProgressAt < STALL_MS && now - this.stalledAt < MAX_BUFFERING_MS) return
+    // Only shorten the wait for continuous, playable data at the playhead. A gap or a seek can still need the network.
+    const ready = !el.paused && !el.seeking && el.readyState >= 3 && el.currentTime > 0 && end - el.currentTime >= STARVED_BUFFER_S
+
+    this.frozenSince = ready ? (this.frozenSince ?? now) : null
+    const frozen = this.frozenSince !== null && now - this.frozenSince >= DECODER_STALL_MS
+
+    if (!frozen && now - this.lastProgressAt < STALL_MS && now - this.stalledAt < MAX_BUFFERING_MS) return
 
     this.reset()
     this.options.onStall(kind)

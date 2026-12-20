@@ -1,4 +1,4 @@
-import { makeAutoObservable, reaction } from 'mobx'
+import { makeAutoObservable, reaction, untracked } from 'mobx'
 import { Query } from 'mobx-tanstack-query'
 import type { Item, Video } from '@/services/api/api.types'
 import type { Services } from '@/services/services'
@@ -232,6 +232,13 @@ export class PlayerScreenViewModel {
     return this.playback.remaining
   }
 
+  get timeline() {
+    // Keep the bar mounted for focus and fade-out, without subscribing to time while hidden.
+    const read = () => ({ progress: this.progress, shownTime: this.shownTime, remaining: this.remaining })
+
+    return this.hudVisible && !this.panel ? read() : untracked(read)
+  }
+
   get hudVisible() {
     return this.hud.hudVisible
   }
@@ -308,22 +315,46 @@ export class PlayerScreenViewModel {
     return !!this.params.trailerUrl
   }
 
-  get video(): Video | undefined {
+  private get current() {
     const item = this.item.data
 
     if (!item) return undefined
 
-    const all = item.seasons ? item.seasons.flatMap((s) => s.episodes) : (item.videos ?? [])
+    // Locate both videos once per item refresh, without flattening the series on playback ticks.
+    const seasons = (item.seasons ?? [{ number: 0, episodes: item.videos ?? [] }]).filter((s) => s.episodes.length)
 
-    return all.find((v) => v.id === this.params.videoId) ?? all[0]
+    if (!seasons.length) return undefined
+
+    let seasonIndex = 0
+    let episodeIndex = 0
+
+    for (const [i, season] of seasons.entries()) {
+      const index = season.episodes.findIndex((video) => video.id === this.params.videoId)
+
+      if (index < 0) continue
+
+      seasonIndex = i
+      episodeIndex = index
+      break
+    }
+
+    const season = seasons[seasonIndex]
+    const nextVideo = season.episodes[episodeIndex + 1]
+    const nextSeason = nextVideo ? season : seasons[seasonIndex + 1]
+
+    return {
+      video: season.episodes[episodeIndex],
+      season: season.number,
+      next: nextSeason ? { video: nextVideo ?? nextSeason.episodes[0], season: nextSeason.number } : null,
+    }
+  }
+
+  get video(): Video | undefined {
+    return this.current?.video
   }
 
   get season(): number {
-    const item = this.item.data
-
-    if (!item?.seasons) return 0
-
-    return item.seasons.find((s) => s.episodes.some((e) => e.id === this.video?.id))?.number ?? 0
+    return this.current?.season ?? 0
   }
 
   get title() {
@@ -347,17 +378,7 @@ export class PlayerScreenViewModel {
   }
 
   get next(): { video: Video; season: number } | null {
-    const item = this.item.data
-    const current = this.video
-
-    if (!item || !current || this.isTrailer) return null
-
-    const flat = item.seasons
-      ? item.seasons.flatMap((s) => s.episodes.map((video) => ({ video, season: s.number })))
-      : (item.videos ?? []).map((video) => ({ video, season: 0 }))
-    const index = flat.findIndex((x) => x.video.id === current.id)
-
-    return index >= 0 ? (flat[index + 1] ?? null) : null
+    return this.isTrailer ? null : (this.current?.next ?? null)
   }
 
   get episodeSeasons(): EpisodeSeason[] {
@@ -405,6 +426,9 @@ export class PlayerScreenViewModel {
   }
 
   attach(element: HTMLVideoElement | null) {
+    // React clears the video ref before the effect cleanup calls dispose().
+    if (!element) this.watchProgress.markTime(true)
+
     this.tracks.attach(element)
     this.playback.attach(element)
   }

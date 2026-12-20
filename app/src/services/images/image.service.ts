@@ -18,12 +18,15 @@ export class ImageService {
   private nextId = 0
   private readonly jobs = new Map<number, Job>()
   private readonly ready = new Map<string, string>()
-  private readonly pending = new Map<string, Promise<string>>()
+  private readonly pending = new Map<string, Promise<string | null>>()
   private readonly prefetched = new Map<string, HTMLImageElement>()
-  private readonly prefetchQueue: string[] = []
+  private readonly prefetchQueue = new Map<string, Set<symbol>>()
+  private prefetchScheduled = 0
   private prefetchActive = 0
 
-  resized(url: string, width: number): Promise<string> {
+  resized(url: string, width: number, signal?: AbortSignal): Promise<string | null> {
+    if (signal?.aborted) return Promise.resolve(null)
+
     const key = `${width}:${url}`
     const cached = this.ready.get(key)
 
@@ -38,7 +41,17 @@ export class ImageService {
 
     if (inFlight) return inFlight
 
-    const promise = this.request({ url, width, quality: JPEG_QUALITY })
+    const id = ++this.nextId
+    const cancel = () => {
+      this.pending.delete(key)
+      this.jobs.get(id)?.reject(new DOMException('Aborted', 'AbortError'))
+      this.jobs.delete(id)
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker.postMessage has no targetOrigin
+      this.worker?.postMessage({ cancel: id })
+    }
+
+    signal?.addEventListener('abort', cancel, { once: true })
+    const promise = this.request({ id, url, width, quality: JPEG_QUALITY })
       .then((blob) => {
         const objectUrl = URL.createObjectURL(blob)
 
@@ -46,8 +59,11 @@ export class ImageService {
 
         return objectUrl
       })
-      .catch(() => url)
-      .finally(() => this.pending.delete(key))
+      .catch(() => (signal?.aborted ? null : url))
+      .finally(() => {
+        signal?.removeEventListener('abort', cancel)
+        if (this.pending.get(key) === promise) this.pending.delete(key)
+      })
 
     this.pending.set(key, promise)
 
@@ -56,19 +72,40 @@ export class ImageService {
 
   // Decode ahead in idle time so a row scrolled into view rasterizes once with its posters, not twice.
   prefetch(urls: string[]) {
+    const owner = Symbol()
+
     for (const url of urls) {
-      if (url && !this.prefetched.has(url) && !this.prefetchQueue.includes(url)) this.prefetchQueue.push(url)
+      if (!url || this.prefetched.has(url)) continue
+
+      const owners = this.prefetchQueue.get(url) ?? new Set<symbol>()
+
+      owners.add(owner)
+      this.prefetchQueue.set(url, owners)
     }
 
     this.pumpPrefetch()
+
+    return () => {
+      for (const url of urls) {
+        const owners = this.prefetchQueue.get(url)
+
+        if (owners?.delete(owner) && !owners.size) this.prefetchQueue.delete(url)
+      }
+    }
   }
 
   private pumpPrefetch() {
-    while (this.prefetchActive < PREFETCH_PARALLEL && this.prefetchQueue.length) {
-      const url = this.prefetchQueue.shift()!
-
-      this.prefetchActive++
+    while (this.prefetchActive + this.prefetchScheduled < PREFETCH_PARALLEL && this.prefetchScheduled < this.prefetchQueue.size) {
+      this.prefetchScheduled++
       requestIdleCallback(() => {
+        // Pick at idle time so scrolling or leaving the page can withdraw stale requests.
+        this.prefetchScheduled--
+        const url = this.prefetchQueue.keys().next().value
+
+        if (!url) return
+
+        this.prefetchQueue.delete(url)
+        this.prefetchActive++
         const image = new Image()
 
         image.decoding = 'async'
@@ -90,17 +127,15 @@ export class ImageService {
     while (this.prefetched.size > PREFETCH_LIMIT) this.prefetched.delete(this.prefetched.keys().next().value!)
   }
 
-  private request(payload: Omit<ResizeRequest, 'id'>): Promise<Blob> {
+  private request(payload: ResizeRequest): Promise<Blob> {
     const worker = this.ensureWorker()
 
     if (!worker) return Promise.reject(new Error('Воркер недоступен'))
 
-    const id = ++this.nextId
-
     return new Promise<Blob>((resolve, reject) => {
-      this.jobs.set(id, { resolve, reject })
+      this.jobs.set(payload.id, { resolve, reject })
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker.postMessage has no targetOrigin
-      worker.postMessage({ id, ...payload } satisfies ResizeRequest)
+      worker.postMessage(payload)
     })
   }
 

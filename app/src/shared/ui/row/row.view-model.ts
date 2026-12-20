@@ -52,7 +52,8 @@ export class RowViewModel {
       horizontal: true,
       overscan: 3,
     })
-    this.stopPrefetch = reaction(
+    let cancel: (() => void) | undefined
+    const stop = reaction(
       () => [this.list.lastIndex, this.count] as const,
       ([last, total]) => {
         if (!imageOf) return
@@ -65,10 +66,16 @@ export class RowViewModel {
           if (url) urls.push(url)
         }
 
-        images.prefetch(urls)
+        cancel?.()
+        cancel = images.prefetch(urls)
       },
       { fireImmediately: true },
     )
+
+    this.stopPrefetch = () => {
+      stop()
+      cancel?.()
+    }
   }
 
   get maxOffset() {

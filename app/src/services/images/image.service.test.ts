@@ -7,6 +7,7 @@ const workerState = vi.hoisted(() => ({
   respond: (_request: ResizeRequest): ResizeResponse | null => null,
   failConstruction: false,
   posted: [] as ResizeRequest[],
+  cancelled: [] as number[],
   instances: 0,
 }))
 
@@ -24,7 +25,13 @@ vi.mock('./image.worker?worker&inline', () => {
       this.listeners.push(listener)
     }
 
-    postMessage(request: ResizeRequest) {
+    postMessage(request: ResizeRequest | { cancel: number }) {
+      if ('cancel' in request) {
+        workerState.cancelled.push(request.cancel)
+
+        return
+      }
+
       workerState.posted.push(request)
       const response = workerState.respond(request)
 
@@ -53,6 +60,7 @@ describe('ImageService', () => {
     workerState.respond = ok
     workerState.failConstruction = false
     workerState.posted = []
+    workerState.cancelled = []
     workerState.instances = 0
     createObjectURL = vi.fn((blob: Blob) => `blob:${blob.size}:${next++}`)
     revokeObjectURL = vi.fn()
@@ -111,6 +119,23 @@ describe('ImageService', () => {
 
       expect(second).toBe(first)
       expect(workerState.posted).toHaveLength(1)
+    })
+
+    it('cancels just the stale worker job and allows an immediate return to the same URL', async () => {
+      const service = new ImageService()
+      const controller = new AbortController()
+      const stale = service.resized('a', 100, controller.signal)
+      const other = service.resized('b', 100)
+
+      controller.abort()
+      const fresh = service.resized('a', 100)
+
+      expect(workerState.cancelled).toEqual([1])
+      expect(fresh).not.toBe(stale)
+      await expect(stale).resolves.toBeNull()
+      await expect(other).resolves.toMatch(/^blob:/)
+      await expect(fresh).resolves.toMatch(/^blob:/)
+      expect(createObjectURL).toHaveBeenCalledTimes(2)
     })
 
     it('falls back to the original url when the worker reports an error', async () => {
@@ -255,6 +280,29 @@ describe('ImageService', () => {
         runIdle()
         expect(created.map((image) => image.src.replace('http://localhost:3000/', ''))).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
       })
+    })
+
+    it('withdraws stale work before idle without cancelling posters another row still needs', () => {
+      const service = new ImageService()
+      const leave = service.prefetch(['a', 'b', 'c', 'd', 'e', 'f'])
+
+      service.prefetch(['e', 'g'])
+      leave()
+      runIdle()
+
+      expect(created.map((image) => image.getAttribute('src'))).toEqual(['e', 'g'])
+    })
+
+    it('drops the remaining queue while the first four posters are decoding', async () => {
+      const service = new ImageService()
+      const cancel = service.prefetch(['a', 'b', 'c', 'd', 'e', 'f'])
+
+      runIdle()
+      cancel()
+      decodeResolvers.splice(0).forEach((resolve) => resolve())
+      await settle()
+      runIdle()
+      expect(decode).toHaveBeenCalledTimes(4)
     })
 
     it('keeps going when decoding fails', async () => {

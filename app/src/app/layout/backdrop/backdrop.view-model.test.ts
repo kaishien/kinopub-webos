@@ -57,7 +57,7 @@ describe('BackdropViewModel', () => {
     expect(images.resized).not.toHaveBeenCalled()
 
     vi.advanceTimersByTime(1)
-    expect(images.resized).toHaveBeenCalledWith('https://cdn/a.jpg', 1280)
+    expect(images.resized).toHaveBeenCalledWith('https://cdn/a.jpg', 1280, expect.any(AbortSignal))
     await settle()
     expect(FakeImage.decoded).toEqual(['https://cdn/a.jpg?w=1280'])
     expect(vm.top).toBe(1)
@@ -82,7 +82,7 @@ describe('BackdropViewModel', () => {
     vi.advanceTimersByTime(DWELL_MS)
     await settle()
     expect(images.resized).toHaveBeenCalledTimes(1)
-    expect(images.resized).toHaveBeenCalledWith('https://cdn/c.jpg', 1280)
+    expect(images.resized).toHaveBeenCalledWith('https://cdn/c.jpg', 1280, expect.any(AbortSignal))
     expect(vm.layers[vm.top]).toBe('https://cdn/c.jpg?w=1280')
     vm.dispose()
   })
@@ -96,6 +96,7 @@ describe('BackdropViewModel', () => {
     ui.setBackdrop('https://cdn/a.jpg')
     vi.advanceTimersByTime(DWELL_MS)
     ui.setBackdrop('https://cdn/b.jpg')
+    expect(images.resized.mock.calls[0][2].aborted).toBe(true)
     resolveA('https://cdn/a.jpg?w=1280')
     await settle()
     expect(vm.layers).toEqual(['', ''])
@@ -137,6 +138,17 @@ describe('BackdropViewModel', () => {
     expect(images.resized).toHaveBeenCalledTimes(1)
     expect(vm.layers[vm.top]).toBe('https://cdn/a.jpg?w=1280')
     vm.dispose()
+  })
+
+  it('aborts the current frame when leaving for the player', async () => {
+    const vm = new BackdropViewModel(ui, images)
+
+    ui.setBackdrop('https://cdn/a.jpg')
+    vi.advanceTimersByTime(DWELL_MS)
+    vm.dispose()
+    await settle()
+    expect(images.resized.mock.calls[0][2].aborted).toBe(true)
+    expect(FakeImage.decoded).toEqual([])
   })
 
   it('stops reacting after dispose', async () => {
