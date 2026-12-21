@@ -209,10 +209,6 @@ export class ApiService {
     return this.request<T>(path, params, { signal })
   }
 
-  private post<T>(path: string, params: Query = {}, signal?: AbortSignal) {
-    return this.request<T>(path, params, { method: 'POST', signal })
-  }
-
   requestDeviceCode(signal?: AbortSignal) {
     return this.request<DeviceCode>(
       '/oauth2/device',
@@ -238,12 +234,19 @@ export class ApiService {
     )
   }
 
-  notifyDevice(title: string, hardware: string, software: string) {
-    return this.post('/v1/device/notify', { title, hardware, software })
+  async notifyDevice(title: string, hardware: string, software: string) {
+    const result = await this.request<{ status: number }>(
+      '/v1/device/notify',
+      {},
+      { method: 'POST', form: { title, hardware, software } },
+      false,
+    )
+
+    if (result.status !== 200) throw new ApiError(result.status, 'Не удалось обновить сведения об устройстве')
   }
 
-  device(signal?: AbortSignal) {
-    return this.get<{ device: Device }>('/v1/device/info', {}, signal).then((r) => r.device)
+  device(signal?: AbortSignal, retryAuth = true) {
+    return this.request<{ device: Device }>('/v1/device/info', {}, { signal }, retryAuth).then((r) => r.device)
   }
 
   saveDeviceSettings(id: number, values: Partial<Record<DeviceSettingKey, number>>) {

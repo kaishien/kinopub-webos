@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type ApiService } from '@/services/api/api.service'
-import type { DeviceCode, TokenResponse, User } from '@/services/api/api.types'
+import type { Device, DeviceCode, TokenResponse, User } from '@/services/api/api.types'
 import { StorageService } from '@/services/storage/storage.service'
 import { fakeApi, type FakeApi } from '@/test/fake-services'
 import { AuthService } from './auth.service'
@@ -16,12 +16,35 @@ const token: TokenResponse = { access_token: 'acc', refresh_token: 'ref', expire
 const user = { username: 'tester' } as User
 const savedTokens = { access: 'saved-acc', refresh: 'saved-ref', expiresAt: 10 ** 13 }
 
+const system = { returnValue: true, modelName: 'OLED55G6RLA', sdkVersion: '11.2.0' }
+const stock = { title: 'unknown', hardware: 'unknown', software: 'unknown' } as Device
+
+function stubTV(info: unknown = system) {
+  const request = vi.fn()
+
+  vi.stubGlobal(
+    'PalmServiceBridge',
+    class {
+      onservicecallback = (_message: string) => {}
+      call(uri: string, payload: string) {
+        request(uri, JSON.parse(payload))
+        this.onservicecallback(JSON.stringify(info))
+      }
+    },
+  )
+
+  return request
+}
+
 function create(tokens: typeof savedTokens | null = null) {
   const storage = new StorageService()
 
   if (tokens) storage.set('tokens', tokens)
 
   const api: FakeApi = fakeApi()
+
+  api.device.mockResolvedValue(stock)
+
   const auth = new AuthService(storage, api as unknown as ApiService)
 
   return { storage, api, auth }
@@ -30,7 +53,10 @@ function create(tokens: typeof savedTokens | null = null) {
 describe('AuthService', () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    stubTV()
   })
+
+  afterEach(() => vi.unstubAllGlobals())
 
   it('ignores an old initialization failure after reconnecting with new network settings', async () => {
     const { api, auth, storage } = create(savedTokens)
@@ -177,7 +203,7 @@ describe('AuthService', () => {
       expect(auth.user).toEqual(user)
       expect(auth.status).toBe('ready')
       expect(auth.pairingError).toBe('')
-      expect(api.notifyDevice).toHaveBeenCalledWith('Кинопаб TV', 'LG webOS', expect.any(String))
+      expect(api.notifyDevice).toHaveBeenCalledWith('KinoPub webOS', 'LG OLED55G6RLA', 'KinoPub test (webOS 26)')
 
       await vi.advanceTimersByTimeAsync(20_000)
       expect(api.pollDeviceToken).toHaveBeenCalledTimes(1)
@@ -229,8 +255,114 @@ describe('AuthService', () => {
 
       expect(auth.status).toBe('ready')
       expect(auth.user).toEqual(user)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.device).toHaveBeenCalledWith(undefined, false)
       expect(api.notifyDevice).toHaveBeenCalledTimes(1)
       expect(api.requestDeviceCode).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['6.3.0', '6'],
+      ['7.0.0', '22'],
+      ['10.0.0', '25'],
+      ['11.2.0', '26'],
+    ])('reports the TV model once for SDK %s', async (sdkVersion, platform) => {
+      const request = stubTV({ ...system, modelName: ' LG OLED48C1 ', sdkVersion })
+      const { api, auth } = create(savedTokens)
+
+      api.device.mockResolvedValue({ ...stock, title: 'Кинопаб TV' })
+      api.user.mockResolvedValue(user)
+      await auth.init()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(request).toHaveBeenCalledWith('luna://com.webos.service.tv.systemproperty/getSystemInfo', {
+        keys: ['modelName', 'sdkVersion'],
+      })
+      expect(api.notifyDevice).toHaveBeenCalledWith('KinoPub webOS', 'LG OLED48C1', `KinoPub test (webOS ${platform})`)
+    })
+
+    it.each([
+      { ...stock, title: 'Гостиная' },
+      { ...stock, title: 'KinoPub webOS', hardware: 'LG OLED55G6RLA', software: 'KinoPub test (webOS 26)' },
+    ])('leaves a custom or up-to-date device untouched', async (current) => {
+      const { api, auth } = create(savedTokens)
+
+      api.user.mockResolvedValue(user)
+      api.device.mockResolvedValue(current)
+      await auth.init()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.device).toHaveBeenCalledOnce()
+      expect(api.notifyDevice).not.toHaveBeenCalled()
+    })
+
+    it('updates software for an existing webOS device', async () => {
+      const { api, auth } = create(savedTokens)
+
+      api.user.mockResolvedValue(user)
+      api.device.mockResolvedValue({ ...stock, title: 'KinoPub webOS', hardware: 'LG OLED55G6RLA', software: 'older version' })
+      await auth.init()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.notifyDevice).toHaveBeenCalledWith('KinoPub webOS', 'LG OLED55G6RLA', 'KinoPub test (webOS 26)')
+    })
+
+    it.each([null, { returnValue: false }, { ...system, modelName: ' ' }, { ...system, sdkVersion: 'bad' }])(
+      'skips missing TV data without interrupting login',
+      async (info) => {
+        const { api, auth } = create(savedTokens)
+
+        if (info === null) vi.stubGlobal('PalmServiceBridge', undefined)
+        else stubTV(info)
+
+        api.user.mockResolvedValue(user)
+        await auth.init()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(auth.status).toBe('ready')
+        expect(api.device).not.toHaveBeenCalled()
+        expect(api.notifyDevice).not.toHaveBeenCalled()
+      },
+    )
+
+    it('cancels a stalled webOS call without holding up sign-in or starting pairing', async () => {
+      const { api, auth } = create(savedTokens)
+      const cancel = vi.fn()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      vi.stubGlobal(
+        'PalmServiceBridge',
+        class {
+          call = vi.fn()
+          cancel = cancel
+        },
+      )
+      api.user.mockResolvedValue(user)
+      await auth.init()
+      expect(auth.status).toBe('ready')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledOnce()
+      expect(api.device).not.toHaveBeenCalled()
+      expect(api.notifyDevice).not.toHaveBeenCalled()
+      expect(api.requestDeviceCode).not.toHaveBeenCalled()
+    })
+
+    it('does not wait for device metadata or write it after logout', async () => {
+      const { api, auth } = create(savedTokens)
+      let finish!: (value: typeof stock) => void
+
+      api.user.mockResolvedValue(user)
+      api.device.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+      await auth.init()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(auth.status).toBe('ready')
+      api.requestDeviceCode.mockResolvedValue(device)
+      auth.logout()
+      finish(stock)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.notifyDevice).not.toHaveBeenCalled()
     })
 
     it('logs out and starts pairing when the saved token is rejected', async () => {
@@ -273,10 +405,14 @@ describe('AuthService', () => {
       const { api, auth } = create(savedTokens)
 
       api.user.mockResolvedValue(user)
-      api.notifyDevice.mockRejectedValue(new ApiError(500, 'boom'))
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      api.notifyDevice.mockRejectedValue(new ApiError(401, 'boom'))
 
       await expect(auth.init()).resolves.toBeUndefined()
       await vi.advanceTimersByTimeAsync(0)
+      expect(warn).toHaveBeenCalledOnce()
+      expect(api.requestDeviceCode).not.toHaveBeenCalled()
       expect(auth.status).toBe('ready')
     })
   })

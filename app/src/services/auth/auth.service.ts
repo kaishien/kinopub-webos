@@ -2,6 +2,7 @@ import { makeAutoObservable, runInAction } from 'mobx'
 import { ApiError, type ApiService } from '@/services/api/api.service'
 import type { DeviceCode, User } from '@/services/api/api.types'
 import type { StorageService } from '@/services/storage/storage.service'
+import { tvInfo } from './tv-info'
 
 interface Tokens {
   access: string
@@ -12,7 +13,7 @@ interface Tokens {
 export type AuthStatus = 'checking' | 'pairing' | 'ready'
 
 const STORAGE_KEY = 'tokens'
-const DEVICE_TITLE = 'Кинопаб TV'
+const DEVICE_TITLE = 'KinoPub webOS'
 
 export class AuthService {
   status: AuthStatus = 'checking'
@@ -58,7 +59,8 @@ export class AuthService {
         this.user = user
         this.status = 'ready'
       })
-      this.api.notifyDevice(DEVICE_TITLE, 'LG webOS', browserVersion()).catch(() => {})
+      // oxlint-disable-next-line no-console -- Keep background failures visible in the TV inspector without logging requests or account data.
+      void this.updateDevice(version).catch(() => console.warn('Не удалось обновить сведения о телевизоре'))
     } catch (error) {
       if (version !== this.initVersion) return
       if (error instanceof ApiError && error.isAuth) {
@@ -72,6 +74,20 @@ export class AuthService {
         this.status = 'ready'
       })
     }
+  }
+
+  private async updateDevice(version: number) {
+    const info = await tvInfo()
+
+    if (!info || version !== this.initVersion) return
+
+    // Background metadata must never refresh credentials or restart pairing.
+    const current = await this.api.device(undefined, false)
+
+    if (version !== this.initVersion || !['unknown', 'Кинопаб TV', DEVICE_TITLE].includes(current.title)) return
+    if (current.title === DEVICE_TITLE && current.hardware === info.hardware && current.software === info.software) return
+
+    await this.api.notifyDevice(DEVICE_TITLE, info.hardware, info.software)
   }
 
   /** `message` is shown over the new code: a terminal poll error means the old code is dead, not that pairing is over. */
@@ -183,8 +199,4 @@ export class AuthService {
     this.storage.remove(STORAGE_KEY)
     void this.startPairing()
   }
-}
-
-function browserVersion() {
-  return navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0] ?? 'webOS'
 }

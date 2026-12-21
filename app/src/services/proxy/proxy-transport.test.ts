@@ -44,6 +44,22 @@ describe('proxy transport', () => {
     expect(Bridge.calls[0].bridge.cancel).toHaveBeenCalledOnce()
   })
 
+  it('forwards exactly the device form through the webOS service', async () => {
+    const api = new ApiService()
+
+    api.setProxy(proxy)
+    const result = api.notifyDevice('KinoPub webOS', 'LG OLED55G6RLA', 'KinoPub 1.5.0 (webOS 26)')
+
+    expect(Bridge.calls[0].payload).toMatchObject({
+      url: expect.stringMatching(/\/v1\/device\/notify$/),
+      method: 'POST',
+      body: 'title=KinoPub+webOS&hardware=LG+OLED55G6RLA&software=KinoPub+1.5.0+%28webOS+26%29',
+    })
+    response(0, { status: 200 })
+    await result
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('keeps API host fallback inside the proxy', async () => {
     const api = new ApiService()
 

@@ -420,6 +420,37 @@ describe('ApiService', () => {
   })
 
   describe('form bodies', () => {
+    it('sends display metadata for the current device in a form body', async () => {
+      const api = new ApiService()
+
+      fetchMock.mockResolvedValue(reply({ status: 200 }))
+      await api.notifyDevice('KinoPub webOS', 'LG OLED55G6RLA', 'KinoPub 1.5.0 (webOS 26)')
+      expect(calledUrls(fetchMock)).toEqual([`${API_HOSTS[0]}/v1/device/notify`])
+      const init = lastInit(fetchMock)
+
+      expect(init?.method).toBe('POST')
+      expect(init?.body).toBeInstanceOf(URLSearchParams)
+      expect(String(init?.body)).toBe('title=KinoPub+webOS&hardware=LG+OLED55G6RLA&software=KinoPub+1.5.0+%28webOS+26%29')
+    })
+
+    it('rejects a failed device update even on HTTP success', async () => {
+      fetchMock.mockResolvedValue(reply({ status: 400 }))
+
+      await expect(new ApiService().notifyDevice('a', 'b', 'c')).rejects.toMatchObject({ status: 400 })
+    })
+
+    it('does not refresh login on background metadata failures', async () => {
+      const api = new ApiService()
+
+      api.onUnauthorized = vi.fn().mockResolvedValue(false)
+      fetchMock.mockResolvedValue(reply({}, 401))
+      await expect(api.device(undefined, false)).rejects.toMatchObject({ status: 401 })
+      await expect(api.notifyDevice('a', 'b', 'c')).rejects.toMatchObject({ status: 401 })
+      expect(api.onUnauthorized).not.toHaveBeenCalled()
+      await expect(api.device()).rejects.toMatchObject({ status: 401 })
+      expect(api.onUnauthorized).toHaveBeenCalledOnce()
+    })
+
     it('sends form fields as URLSearchParams in the body, not in the query', async () => {
       const api = new ApiService()
 
