@@ -5,6 +5,7 @@ import type { Services } from '@/services/services'
 import type { QualityPreference } from '@/services/settings/settings.service'
 import { episodeLabel, splitTitle } from '@/shared/lib/format'
 import { Scope } from '@/shared/view-model/use-view-model'
+import { sortedVideoFiles } from '@/shared/lib/hls-stream/hls-stream'
 import { link } from '@/app/routes'
 import { itemQueryKey } from '@/services/query/item-query-key'
 import { NextUp } from './next-up/next-up'
@@ -63,11 +64,16 @@ export class PlayerScreenViewModel {
 
     this.playback = new PlaybackSession({
       startTime: params.startTime,
-      quality: params.quality ?? settings.values.quality,
+      stream: services.videoPreload.open({
+        itemId: params.itemId,
+        videoId: params.videoId,
+        url: !params.trailerUrl && settings.values.stream === 'hls4' ? sortedVideoFiles(this.video?.files)[0]?.url.hls4 : undefined,
+        position: params.startTime,
+        quality: params.quality ?? settings.values.quality,
+      }),
       trailerUrl: params.trailerUrl,
       files: () => this.video?.files ?? [],
       streamKind: () => settings.values.stream,
-      playlistRequest: (url, signal) => api.proxyPlaylist(url, signal),
       refresh: () => this.item.refetch(),
       notify: (message) => ui.showToast(message),
       onTime: (time, duration, previewing) => this.onTime(time, duration, previewing),

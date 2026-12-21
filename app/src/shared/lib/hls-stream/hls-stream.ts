@@ -5,6 +5,7 @@ import Hls, {
   type AudioTrackSwitchedData,
   type AudioTracksUpdatedData,
   type ErrorData,
+  type FragmentLoaderConstructor,
   type Level,
   type LevelSwitchedData,
   type MediaPlaylist,
@@ -13,9 +14,10 @@ import Hls, {
 } from 'hls.js'
 import workerSource from 'hls.js/dist/hls.worker.js?raw'
 import { makeAutoObservable, runInAction } from 'mobx'
-import type { VideoQuality } from '@/services/api/api.types'
+import type { VideoFile, VideoQuality } from '@/services/api/api.types'
 import type { QualityPreference } from '@/services/settings/settings.service'
 import { createPlaylistLoader, type PlaylistRequest } from './playlist-loader'
+import { reuseBandwidthProbe } from './probe-loader'
 
 export interface StreamVariant {
   level: number
@@ -48,7 +50,15 @@ const QUALITY_BY_HEIGHT: Array<[number, VideoQuality]> = [
   [0, '480p'],
 ]
 
-const QUALITY_ORDER: VideoQuality[] = ['2160p', '1080p', '720p', '480p']
+export const QUALITY_ORDER: VideoQuality[] = ['2160p', '1080p', '720p', '480p']
+
+export function sortedVideoFiles(files: VideoFile[] = []) {
+  return files.slice().sort((a, b) => QUALITY_ORDER.indexOf(a.quality as VideoQuality) - QUALITY_ORDER.indexOf(b.quality as VideoQuality))
+}
+
+export function shortAudioName(name: string) {
+  return name.replace(/^\d+\.\s*/, '')
+}
 
 export type StreamFailure = 'network' | 'media' | 'audio'
 
@@ -76,11 +86,12 @@ export class HlsStream {
   constructor(
     quality: QualityPreference,
     private readonly playlistRequest?: PlaylistRequest,
+    private readonly preferredAudio?: () => string | undefined,
   ) {
     this.quality = quality
     makeAutoObservable<
       this,
-      'hls' | 'workerUrl' | 'element' | 'url' | 'startPosition' | 'networkRetries' | 'mediaRetries' | 'playlistRequest'
+      'hls' | 'workerUrl' | 'element' | 'url' | 'startPosition' | 'networkRetries' | 'mediaRetries' | 'playlistRequest' | 'preferredAudio'
     >(
       this,
       {
@@ -92,6 +103,7 @@ export class HlsStream {
         networkRetries: false,
         mediaRetries: false,
         playlistRequest: false,
+        preferredAudio: false,
       },
       { autoBind: true },
     )
@@ -117,6 +129,10 @@ export class HlsStream {
     return this.sortedVariants.map((v) => v.quality)
   }
 
+  get attached() {
+    return this.element !== null
+  }
+
   private get sortedVariants() {
     return this.variants.slice().sort((a, b) => QUALITY_ORDER.indexOf(a.quality) - QUALITY_ORDER.indexOf(b.quality))
   }
@@ -125,15 +141,22 @@ export class HlsStream {
     if (this.element === element) return
 
     this.element = element
+    if (element && this.hls?.config.startFragPrefetch && !this.hls.media) {
+      this.hls.attachMedia(element)
+
+      return
+    }
+
     this.start()
   }
 
-  load(url: string, startPosition = -1) {
+  load(url: string, startPosition = -1, prefetch = false) {
     if (this.url === url) return
+    if (!this.element && this.hls) this.dispose()
 
     this.url = url
     this.startPosition = startPosition
-    this.start()
+    this.start(prefetch)
   }
 
   restart(url: string, startPosition: number) {
@@ -185,10 +208,10 @@ export class HlsStream {
     this.workerUrl = null
   }
 
-  private start() {
+  private start(prefetch = false) {
     const { element, url } = this
 
-    if (!element || !url) return
+    if ((!element && !prefetch) || !url) return
 
     this.hls?.destroy()
     this.hls = null
@@ -199,7 +222,7 @@ export class HlsStream {
     this.mediaRetries = 0
     // oxlint-disable-next-line import/no-named-as-default-member -- hls.js types only declare isSupported as static
     if (!Hls.isSupported()) {
-      element.src = url
+      if (element) element.src = url
 
       return
     }
@@ -210,6 +233,9 @@ export class HlsStream {
       pLoader: this.playlistRequest ? createPlaylistLoader(this.playlistRequest) : undefined,
       enableWorker: true,
       workerPath: this.workerUrl,
+      // VOD always supplies a position, even at zero. Feed the decoder before the whole segment arrives.
+      progressive: this.startPosition >= 0,
+      startFragPrefetch: prefetch,
       maxBufferLength: 40,
       backBufferLength: 30,
       startLevel: -1,
@@ -231,7 +257,8 @@ export class HlsStream {
     )
     hls.on(Events.SUBTITLE_FRAG_PROCESSED, this.onSubtitleCues)
     hls.on(Events.ERROR, (_: Events.ERROR, data: ErrorData) => this.onError(data))
-    hls.attachMedia(element)
+    if (element) hls.attachMedia(element)
+
     hls.loadSource(url)
   }
 
@@ -241,6 +268,9 @@ export class HlsStream {
     if (!hls) return
 
     this.variants = hls.levels.map(toVariant)
+    if (hls.config.startFragPrefetch && hls.config.testBandwidth && this.quality === 'auto' && hls.levels.length > 1) {
+      hls.config.fLoader = reuseBandwidthProbe(hls.config.loader as FragmentLoaderConstructor)
+    }
     if (this.quality !== 'auto' && this.variants.length) hls.loadLevel = this.level
   }
 
@@ -255,7 +285,12 @@ export class HlsStream {
 
       return
     }
-    if (this.audios.some((audio) => audio.id === current)) this.audioId = current
+
+    const preferred = this.preferredAudio?.()
+    const match = preferred && this.audios.find((audio) => shortAudioName(audio.name) === preferred)
+
+    if (match && match.id !== current) this.setAudio(match.id)
+    else if (this.audios.some((audio) => audio.id === current)) this.audioId = current
     else this.setAudio(this.audios[0].id)
   }
 
@@ -287,6 +322,12 @@ export class HlsStream {
 
   private onError(data: ErrorData) {
     if (!data.fatal || !this.hls) return
+    if (!this.element && this.hls.config.startFragPrefetch) {
+      this.failure = data.type === ErrorTypes.NETWORK_ERROR ? 'network' : 'media'
+      this.dispose()
+
+      return
+    }
     if (data.type === ErrorTypes.NETWORK_ERROR && this.networkRetries < SELF_RECOVERY_ATTEMPTS) {
       this.networkRetries++
       this.hls.startLoad()

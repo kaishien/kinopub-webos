@@ -4,6 +4,7 @@ import type { BookmarkFolder, Item, ItemShort, Video } from '@/services/api/api.
 import type { Services } from '@/services/services'
 import { episodeLabel, formatDuration, splitTitle, widePosterUrl } from '@/shared/lib/format'
 import { Scope } from '@/shared/view-model/use-view-model'
+import { sortedVideoFiles } from '@/shared/lib/hls-stream/hls-stream'
 import { link } from '@/app/routes'
 import { ITEM_STALE_MS, itemQueryKey } from '@/services/query/item-query-key'
 import { findPhoto, type PersonPhoto } from '@/services/people-photos/people-photos.service'
@@ -176,6 +177,26 @@ export class ItemScreenViewModel {
       },
       onError: (error) => ui.showToast(error.message),
     })
+  }
+
+  mount() {
+    const { videoPreload, settings } = this.services
+
+    this.scope.defer(
+      videoPreload.watch(() => {
+        const next = this.next
+
+        if (!next || settings.values.stream !== 'hls4') return null
+
+        return {
+          itemId: this.id,
+          videoId: next.video.id,
+          url: sortedVideoFiles(next.video.files)[0]?.url.hls4,
+          position: Math.floor(next.resumeFrom),
+          quality: settings.values.quality,
+        }
+      }),
+    )
   }
 
   get data(): Item | undefined {

@@ -4,7 +4,7 @@ import type { TrackMemoryService } from '@/services/track-memory/track-memory.se
 import type { StorageService } from '@/services/storage/storage.service'
 import { SubtitlePreferences } from './subtitle-preferences'
 import type { UiService } from '@/services/ui/ui.service'
-import type { HlsStream, StreamAudio } from '@/shared/lib/hls-stream/hls-stream'
+import { type HlsStream, shortAudioName } from '@/shared/lib/hls-stream/hls-stream'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { SubtitleTracks, type SubtitleKind } from './subtitle-tracks'
 
@@ -41,8 +41,7 @@ export class PlayerTracks {
       { options: false, scope: false, subtitles: false, preferences: false },
       { autoBind: true },
     )
-    this.scope.defer(reaction(() => options.stream.audios, this.applyRememberedAudio))
-    this.scope.defer(reaction(() => options.stream.subtitles, this.onStreamSubtitles))
+    this.scope.defer(reaction(() => options.stream.subtitles, this.onStreamSubtitles, { fireImmediately: true }))
     this.scope.defer(reaction(() => options.stream.subtitleCueRevision, this.preferences.sync))
   }
 
@@ -178,18 +177,4 @@ export class PlayerTracks {
     if (this.usesStreamSubtitles) stream.setSubtitle(stream.subtitles[index]?.id ?? -1)
     else void this.subtitles.select(this.options.video()?.subtitles ?? [], index)
   }
-
-  private applyRememberedAudio(audios: StreamAudio[]) {
-    const remembered = this.options.isTrailer ? undefined : this.options.memory.get(this.options.itemId).audio
-
-    if (!remembered) return
-
-    const match = audios.find((audio) => shortAudioName(audio.name) === remembered)
-
-    if (match && match.id !== this.options.stream.audioId) this.options.stream.setAudio(match.id)
-  }
-}
-
-function shortAudioName(name: string) {
-  return name.replace(/^\d+\.\s*/, '')
 }

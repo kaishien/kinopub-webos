@@ -1,4 +1,4 @@
-import { vi, type Mock } from 'vitest'
+import { afterEach, vi, type Mock } from 'vitest'
 import { observable } from 'mobx'
 import { PlaybackProgressService } from '@/services/playback-progress/playback-progress.service'
 import type { ApiService } from '@/services/api/api.service'
@@ -15,6 +15,7 @@ import { SettingsService } from '@/services/settings/settings.service'
 import { StorageService } from '@/services/storage/storage.service'
 import { TrackMemoryService } from '@/services/track-memory/track-memory.service'
 import { UiService } from '@/services/ui/ui.service'
+import { VideoPreload } from '@/services/video-preload/video-preload'
 
 type Fn = (...args: never[]) => unknown
 /** Every ApiService method as a vi.fn; set return values per test with `mockResolvedValue`. */
@@ -74,11 +75,11 @@ export type FakeServices = Services & { api: ApiService & FakeApi }
 const remotes: RemoteService[] = []
 const progressServices: PlaybackProgressService[] = []
 
-/** Called from setup.ts after each test: RemoteService listens on window and would otherwise leak across tests. */
-export function disposeFakeServices() {
+/** Register alongside the fixtures so setup doesn't import hls.js before a test can mock it. */
+afterEach(() => {
   remotes.splice(0).forEach((remote) => remote.dispose())
   progressServices.splice(0).forEach((progress) => progress.dispose())
-}
+})
 
 /**
  * Real storage, settings, auth, ui, focus and track memory on top of a fake API; router is unattached,
@@ -89,6 +90,7 @@ export function fakeServices(overrides: Partial<Services> = {}): FakeServices {
   const api = fakeApi()
   const real = api as unknown as ApiService
   const settings = new SettingsService(storage, real)
+  const trackMemory = new TrackMemoryService(storage)
   const images = { resized: vi.fn((url: string) => Promise.resolve(url)), prefetch: vi.fn() } as unknown as ImageService
   const peoplePhotos = { byImdb: vi.fn(() => Promise.resolve([])) } as unknown as PeoplePhotosService
   const remote = new RemoteService()
@@ -120,7 +122,8 @@ export function fakeServices(overrides: Partial<Services> = {}): FakeServices {
     focusMemory: new FocusMemoryService(),
     images,
     peoplePhotos,
-    trackMemory: new TrackMemoryService(storage),
+    trackMemory,
+    videoPreload: new VideoPreload(() => null, trackMemory),
     playbackProgress,
     ...overrides,
   } as unknown as FakeServices

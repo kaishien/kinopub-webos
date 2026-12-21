@@ -54,7 +54,7 @@ describe('HlsStream', () => {
       stream.dispose()
     })
 
-    it('does nothing until both an element and a URL are known', () => {
+    it('waits for the element and keeps live channels on the default transport', () => {
       const stream = new HlsStream('auto')
 
       stream.load(URL1)
@@ -62,21 +62,36 @@ describe('HlsStream', () => {
 
       stream.attach(element())
       expect(FakeHls.instances).toHaveLength(1)
+      expect(FakeHls.last.config.progressive).toBe(false)
     })
 
-    it('attaches the media and loads the source with the start position', () => {
+    it.each([0, 42])('streams VOD segments progressively from position %i without overriding auto quality', (position) => {
       const stream = new HlsStream('auto')
       const el = element()
 
       stream.attach(el)
-      stream.load(URL1, 42)
+      stream.load(URL1, position)
 
       const hls = FakeHls.last
 
       expect(hls.attachMedia).toHaveBeenCalledWith(el)
       expect(hls.loadSource).toHaveBeenCalledWith(URL1)
-      expect(hls.config.startPosition).toBe(42)
+      expect(hls.config.startPosition).toBe(position)
+      expect(hls.config.progressive).toBe(true)
       expect(hls.config.startLevel).toBe(-1)
+    })
+
+    it('drops a detached preload if the signed URL changes before the player attaches', () => {
+      const stream = new HlsStream('auto')
+
+      stream.load(URL1, 42, true)
+      const detached = FakeHls.last
+
+      stream.load(URL2, 42)
+      stream.attach(element())
+      expect(detached.destroy).toHaveBeenCalledOnce()
+      expect(detached.attachMedia).not.toHaveBeenCalled()
+      expect(FakeHls.last.loadSource).toHaveBeenCalledWith(URL2)
     })
 
     it('ignores loading the same URL twice', () => {

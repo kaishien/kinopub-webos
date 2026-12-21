@@ -10,6 +10,7 @@ import { ItemScreenViewModel } from '@/features/item/item-screen.view-model'
 import type { Item, Video } from '@/services/api/api.types'
 import { RemoteKey } from '@/services/remote/remote.service'
 import { ServicesContext } from '@/services/services'
+import { FakeErrorTypes, FakeHls } from '@/shared/lib/hls-stream/fake-hls'
 import { useViewModel } from '@/shared/view-model/use-view-model'
 import { fakeServices, type FakeServices } from '@/test/fake-services'
 import { PlayerScreenViewModel } from './player-screen.view-model'
@@ -69,6 +70,131 @@ describe('player screen lifecycle', () => {
     container.remove()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  describe('item video preload', () => {
+    const url = 'https://cdn.test/32.m3u8'
+    const video = {
+      ...episode,
+      files: [{ quality: '1080p', url: { hls4: url } }],
+      watching: { status: 1, time: 120 },
+    } as Video
+    let card: ItemScreenViewModel
+    let el: HTMLVideoElement
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      FakeHls.reset()
+      el = document.createElement('video')
+      Object.defineProperty(el, 'textTracks', { value: new EventTarget() })
+      services.queryClient.setQueryData(['item', item.id], {
+        ...item,
+        seasons: [{ ...item.seasons![0], episodes: [video, { ...video, id: 33, number: 3 }] }],
+      })
+      card = new ItemScreenViewModel(services, item.id)
+    })
+
+    afterEach(() => card.dispose())
+
+    it('does not start a stream for an uncommitted card, a quick visit or a direct file', () => {
+      vi.advanceTimersByTime(1000)
+      card.mount()
+      vi.advanceTimersByTime(500)
+      services.settings.set('stream', 'http')
+      vi.advanceTimersByTime(1000)
+      services.settings.set('stream', 'hls4')
+      card.dispose()
+      vi.advanceTimersByTime(1000)
+      expect(FakeHls.instances).toHaveLength(0)
+    })
+
+    it.each([false, true])('hands off the same detached stream (manifest ready: %s)', (ready) => {
+      services.trackMemory.rememberAudio(item.id, 'Original')
+      services.trackMemory.rememberSubtitle(item.id, 'eng')
+      card.mount()
+      vi.advanceTimersByTime(1000)
+      const hls = FakeHls.last
+
+      expect(hls.config).toMatchObject({ startFragPrefetch: true, progressive: true, startLevel: -1, startPosition: 120 })
+      expect(hls.loadSource).toHaveBeenCalledWith(url)
+      expect(hls.attachMedia).not.toHaveBeenCalled()
+      expect(services.playbackProgress.lastPlayed(item.id)).toBeUndefined()
+      expect(services.api.markTime).not.toHaveBeenCalled()
+      if (ready) {
+        hls.parseManifest([480, 1080])
+        hls.updateAudioTracks([
+          { id: 0, name: 'Dub' },
+          { id: 1, name: '2. Original' },
+        ])
+        hls.updateSubtitleTracks([{ id: 0, lang: 'eng' }])
+        expect(hls.audioTrack).toBe(1)
+      }
+
+      card.play(card.next!)
+      const player = new PlayerScreenViewModel(services, { ...params, startTime: 120 })
+
+      player.attach(el)
+      card.dispose()
+      expect(FakeHls.instances).toHaveLength(1)
+      expect(hls.attachMedia).toHaveBeenCalledWith(el)
+      expect(hls.loadSource).toHaveBeenCalledOnce()
+      expect(hls.destroy).not.toHaveBeenCalled()
+      if (ready) expect(hls.subtitleTrack).toBe(0)
+
+      player.dispose()
+      expect(hls.destroy).toHaveBeenCalledOnce()
+    })
+
+    it.each([{ startTime: 0 }, { videoId: 33 }, { quality: 'max' as const }, { trailerUrl: 'trailer.mp4' }])(
+      'discards the preload when launching %o',
+      (change) => {
+        card.mount()
+        vi.advanceTimersByTime(1000)
+        const hls = FakeHls.last
+        const player = new PlayerScreenViewModel(services, { ...params, startTime: 120, ...change })
+
+        player.attach(el)
+        card.dispose()
+        expect(hls.destroy).toHaveBeenCalledOnce()
+        expect(hls.attachMedia).not.toHaveBeenCalled()
+        if ('trailerUrl' in change) expect(FakeHls.instances).toHaveLength(1)
+        else expect(FakeHls.last.config.startFragPrefetch).toBe(false)
+
+        player.dispose()
+      },
+    )
+
+    it('cancels a stale link, delays its replacement and stops the detached loader on exit', () => {
+      card.mount()
+      vi.advanceTimersByTime(1000)
+      const first = FakeHls.last
+      const fresh = structuredClone(card.data!)
+
+      fresh.seasons![0].episodes[0].files[0].url.hls4 = url + '?new'
+      services.queryClient.setQueryData(['item', item.id], fresh)
+      expect(first.destroy).toHaveBeenCalledOnce()
+      expect(FakeHls.instances).toHaveLength(1)
+      vi.advanceTimersByTime(1000)
+      expect(FakeHls.last.loadSource).toHaveBeenCalledWith(url + '?new')
+      card.dispose()
+      expect(FakeHls.last.destroy).toHaveBeenCalledOnce()
+    })
+
+    it('does not retry or report a failed background request as a playback error', () => {
+      card.mount()
+      vi.advanceTimersByTime(1000)
+      const failed = FakeHls.last
+
+      failed.fatal(FakeErrorTypes.NETWORK_ERROR)
+      expect(failed.destroy).toHaveBeenCalledOnce()
+      expect(failed.startLoad).not.toHaveBeenCalled()
+      const player = new PlayerScreenViewModel(services, { ...params, startTime: 120 })
+
+      player.attach(el)
+      expect(FakeHls.last).not.toBe(failed)
+      expect(player.error).toBe('')
+      player.dispose()
+    })
   })
 
   it('does not register remote handlers or change playback history for abandoned renders', async () => {

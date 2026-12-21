@@ -1,18 +1,16 @@
 import { makeAutoObservable, reaction, runInAction } from 'mobx'
 import type { StreamKind, VideoFile, VideoQuality } from '@/services/api/api.types'
 import type { QualityPreference } from '@/services/settings/settings.service'
-import { HlsStream, type StreamFailure } from '@/shared/lib/hls-stream/hls-stream'
-import type { PlaylistRequest } from '@/shared/lib/hls-stream/playlist-loader'
+import { type HlsStream, QUALITY_ORDER, sortedVideoFiles, type StreamFailure } from '@/shared/lib/hls-stream/hls-stream'
 import { Scope } from '@/shared/view-model/use-view-model'
 import { StallWatchdog, type StallKind } from '../watchdog/stall-watchdog'
 
 export interface PlaybackSessionOptions {
   startTime: number
-  quality: QualityPreference
+  stream: HlsStream
   trailerUrl?: string
   files: () => VideoFile[]
   streamKind: () => StreamKind
-  playlistRequest: PlaylistRequest
   refresh: () => Promise<unknown>
   notify: (message: string) => void
   onTime: (time: number, duration: number, previewing: boolean) => void
@@ -22,7 +20,6 @@ export interface PlaybackSessionOptions {
   onEnded: () => void
 }
 
-const QUALITY_ORDER: VideoQuality[] = ['2160p', '1080p', '720p', '480p']
 const SEEK_STEP_MIN = 10
 const SEEK_STEP_MAX = 120
 const SEEK_COMMIT_MS = 180
@@ -55,7 +52,7 @@ export class PlaybackSession {
     this.time = options.startTime
     this.position = options.startTime
     this.resumeAt = options.startTime > 0 ? options.startTime : null
-    this.stream = new HlsStream(options.quality, options.playlistRequest)
+    this.stream = options.stream
     makeAutoObservable<
       this,
       'options' | 'scope' | 'element' | 'resumeAt' | 'seekTimer' | 'wantsToPlay' | 'linksRefreshed' | 'position' | 'watchdog'
@@ -124,10 +121,7 @@ export class PlaybackSession {
   }
 
   get files(): VideoFile[] {
-    return this.options
-      .files()
-      .slice()
-      .sort((a, b) => QUALITY_ORDER.indexOf(a.quality as VideoQuality) - QUALITY_ORDER.indexOf(b.quality as VideoQuality))
+    return sortedVideoFiles(this.options.files())
   }
 
   get bestFile(): VideoFile | undefined {

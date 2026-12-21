@@ -14,6 +14,7 @@ import { SettingsService } from './settings/settings.service'
 import { StorageService } from './storage/storage.service'
 import { TrackMemoryService } from './track-memory/track-memory.service'
 import { UiService } from './ui/ui.service'
+import { VideoPreload } from './video-preload/video-preload'
 
 export interface Services {
   storage: StorageService
@@ -28,6 +29,7 @@ export interface Services {
   images: ImageService
   peoplePhotos: PeoplePhotosService
   trackMemory: TrackMemoryService
+  videoPreload: VideoPreload
   playbackProgress: PlaybackProgressService
   itemPrefetch: Pick<ItemPrefetch, 'dispose'>
 }
@@ -39,6 +41,7 @@ export function createServices(): Services {
   const auth = new AuthService(storage, api)
   const queryClient = createQueryClient()
   const ui = new UiService()
+  const trackMemory = new TrackMemoryService(storage)
 
   return {
     storage,
@@ -53,7 +56,8 @@ export function createServices(): Services {
     focusMemory: new FocusMemoryService(),
     images: new ImageService(),
     peoplePhotos: new PeoplePhotosService(),
-    trackMemory: new TrackMemoryService(storage),
+    trackMemory,
+    videoPreload: new VideoPreload((url, signal) => api.proxyPlaylist(url, signal), trackMemory),
     playbackProgress: new PlaybackProgressService(storage, api, auth, (itemId, videoId, time) =>
       updateItemProgress(queryClient, itemId, videoId, time),
     ),
