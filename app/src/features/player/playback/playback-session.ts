@@ -38,6 +38,7 @@ export class PlaybackSession {
   readonly stream: HlsStream
   playing = false
   buffering = true
+  bufferedToEnd = false
   time: number
   duration = 0
   error = ''
@@ -201,6 +202,7 @@ export class PlaybackSession {
   }
 
   private bind(el: HTMLVideoElement) {
+    el.addEventListener('progress', this.updateBuffer)
     el.addEventListener('timeupdate', this.onTimeUpdate)
     el.addEventListener('durationchange', this.onDurationChange)
     el.addEventListener('play', this.onPlay)
@@ -214,6 +216,7 @@ export class PlaybackSession {
   }
 
   private unbind(el: HTMLVideoElement) {
+    el.removeEventListener('progress', this.updateBuffer)
     el.removeEventListener('timeupdate', this.onTimeUpdate)
     el.removeEventListener('durationchange', this.onDurationChange)
     el.removeEventListener('play', this.onPlay)
@@ -226,18 +229,32 @@ export class PlaybackSession {
     el.removeEventListener('seeking', this.onSeeking)
   }
 
+  private updateBuffer() {
+    const el = this.element
+
+    if (!el) return
+
+    const ranges = el.buffered
+    const last = ranges.length - 1
+
+    // Audio and video can end a few frames apart. A gap before the last range still needs bandwidth.
+    this.bufferedToEnd = last >= 0 && ranges.start(last) <= el.currentTime && ranges.end(last) >= el.duration - 0.1
+  }
+
   private onTimeUpdate() {
     const el = this.element
 
     if (!el) return
 
     this.time = el.currentTime
+    this.updateBuffer()
     if (el.currentTime > 0.5) this.position = el.currentTime
 
     this.options.onTime(el.currentTime, this.duration || el.duration || 0, this.seekPreview !== null)
   }
 
   private onSeeking() {
+    this.updateBuffer()
     if (this.element && this.element.currentTime > 0.5) this.position = this.element.currentTime
   }
 

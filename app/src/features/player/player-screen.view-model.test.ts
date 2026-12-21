@@ -142,6 +142,15 @@ function fakeVideoElement(): FakeVideoElement {
   return el
 }
 
+function bufferedCredits(el: FakeVideoElement) {
+  el.duration = 2400
+  el.fire('durationchange')
+  el.currentTime = 2370
+  el.buffered = { length: 1, start: () => 2360, end: () => 2399.96 }
+  el.fire('timeupdate')
+  vi.advanceTimersByTime(1)
+}
+
 const key = (keyCode: number, name = '') => ({ keyCode, key: name, target: null }) as unknown as KeyboardEvent
 
 function remoteKey(keyCode: number, type: 'keydown' | 'keyup' = 'keydown', repeat = false) {
@@ -1254,6 +1263,121 @@ describe('PlayerScreenViewModel', () => {
     })
   })
 
+  describe('next episode preload', () => {
+    it('waits for a continuous buffer, including when the last segment arrives while paused', async () => {
+      const { vm, el, services } = await setup()
+      const start = vi.spyOn(services.playbackProgress, 'start')
+
+      el.duration = 2400
+      el.currentTime = 2371
+      el.buffered = { length: 2, start: (i) => [2360, 2390][i], end: (i) => [2380, 2400][i] }
+      el.fire('timeupdate')
+      expect(vm.nextUp.phase).toBe('credits')
+      vi.advanceTimersByTime(1000)
+      expect(FakeHls.instances).toHaveLength(1)
+      el.buffered = { length: 1, start: () => 2360, end: () => 2400 }
+      el.fire('progress')
+      vi.advanceTimersByTime(1)
+      expect(FakeHls.instances).toHaveLength(2)
+      const next = FakeHls.last
+
+      expect(next.loadSource).toHaveBeenCalledWith('https://cdn.test/103-1080p/hls4.m3u8')
+      expect(next.attachMedia).not.toHaveBeenCalled()
+      expect(start).not.toHaveBeenCalled()
+      expect(services.api.toggleWatched).not.toHaveBeenCalled()
+      expect(services.playbackProgress.lastPlayed(ITEM_ID)?.videoId).toBe(102)
+      el.buffered = { length: 1, start: () => 2360, end: () => 2390 }
+      el.fire('progress')
+      expect(next.destroy).toHaveBeenCalledOnce()
+      vm.dispose()
+    })
+
+    it.each([false, true])('hands off the same stream across seasons (automatic: %s)', async (auto) => {
+      const { vm, el, services, router } = await setup({ videoId: 103 }, { settings: { quality: '720p' } })
+
+      bufferedCredits(el)
+      expect(FakeHls.instances).toHaveLength(2)
+      const next = FakeHls.last
+
+      expect(next.config).toMatchObject({ startFragPrefetch: true, startPosition: 0 })
+      expect(next.loadSource).toHaveBeenCalledWith('https://cdn.test/201-1080p/hls4.m3u8')
+      if (auto) {
+        next.parseManifest([1080, 720])
+        expect(next.loadLevel).toBe(1)
+        el.fire('ended')
+        vi.advanceTimersByTime(9999)
+        expect(router.replace).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1)
+      } else vm.nextUp.playNow()
+
+      expect(router.replace).toHaveBeenCalledWith('/item/7/play/201', { state: { autoplayChain: auto ? 1 : 0 } })
+      const player = new PlayerScreenViewModel(services, { itemId: ITEM_ID, videoId: 201, startTime: 0 })
+      const second = fakeVideoElement()
+
+      vm.attach(null)
+      player.attach(second as unknown as HTMLVideoElement)
+      vm.dispose()
+      player.mount()
+      expect(FakeHls.instances).toHaveLength(2)
+      expect(next.attachMedia).toHaveBeenCalledExactlyOnceWith(second)
+      expect(next.loadSource).toHaveBeenCalledOnce()
+      expect(next.destroy).not.toHaveBeenCalled()
+      player.dispose()
+      expect(next.destroy).toHaveBeenCalledOnce()
+    })
+
+    it.each(['dismiss', 'rewind', 'exit'])('stops preparing the next episode on %s', async (action) => {
+      const { vm, el } = await setup()
+
+      bufferedCredits(el)
+      const next = FakeHls.last
+
+      expect(next.config.startFragPrefetch).toBe(true)
+      if (action === 'dismiss') vm.nextUp.dismiss()
+      if (action === 'exit') vm.dispose()
+      if (action === 'rewind') {
+        el.currentTime = 2350
+        el.fire('timeupdate')
+      }
+
+      expect(next.destroy).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(1000)
+      expect(FakeHls.instances).toHaveLength(2)
+      vm.dispose()
+    })
+
+    it('replaces a stale target without reloading the current episode', async () => {
+      const { vm, el, services } = await setup()
+
+      bufferedCredits(el)
+      const previous = FakeHls.last
+      const updated = structuredClone(SERIAL)
+
+      updated.seasons![0].episodes.pop()
+      services.queryClient.setQueryData(['item', ITEM_ID], updated)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(previous.destroy).toHaveBeenCalledOnce()
+      expect(FakeHls.instances).toHaveLength(3)
+      expect(FakeHls.last.loadSource).toHaveBeenCalledWith('https://cdn.test/201-1080p/hls4.m3u8')
+      vm.dispose()
+    })
+
+    it.each([
+      [{ videoId: 201 }, {}],
+      [{ trailerUrl: 'trailer.mp4' }, {}],
+      [{}, { settings: { stream: 'http' as const } }],
+    ])('skips unavailable next streams for %o with %o', async (params, options) => {
+      const { vm, el } = await setup(params, options)
+      const count = FakeHls.instances.length
+
+      bufferedCredits(el)
+      el.fire('ended')
+      vi.advanceTimersByTime(1000)
+      expect(FakeHls.instances).toHaveLength(count)
+      vm.dispose()
+    })
+  })
+
   describe('next episode', () => {
     it('finds the next episode within and across seasons', async () => {
       expect((await setup({ videoId: 102 })).vm.next).toMatchObject({ video: { id: 103 }, season: 1 })
@@ -1881,12 +2005,18 @@ describe('PlayerScreenViewModel', () => {
     it('after three automatic episodes the still-watching prompt pauses instead of advancing', async () => {
       const { vm, el, router } = await setup({ videoId: 102, autoplayChain: 3 })
 
+      bufferedCredits(el)
+      const next = FakeHls.last
+
       el.fire('ended')
       vi.advanceTimersByTime(10000)
 
       expect(vm.nextUp.phase).toBe('still-watching')
       expect(el.pause).toHaveBeenCalled()
       expect(router.replace).not.toHaveBeenCalled()
+      expect(FakeHls.instances).toHaveLength(2)
+      expect(next.destroy).not.toHaveBeenCalled()
+      vm.dispose()
     })
   })
 

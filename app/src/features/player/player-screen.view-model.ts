@@ -144,7 +144,7 @@ export class PlayerScreenViewModel {
 
   /** Shared history and remote input belong to the committed screen, never a retried React render. */
   mount() {
-    const { playbackProgress, remote } = this.services
+    const { playbackProgress, remote, settings, videoPreload } = this.services
     const { params } = this
 
     this.scope.defer(
@@ -155,6 +155,25 @@ export class PlayerScreenViewModel {
         },
         { fireImmediately: true },
       ),
+    )
+    this.scope.defer(
+      videoPreload.watch(() => {
+        if (!this.nextUp.visible || !this.usesManifest || this.error) return null
+        if (this.nextUp.phase === 'credits' && !this.playback.bufferedToEnd) return null
+
+        const next = this.next
+
+        if (!next) return null
+
+        // playNext starts at zero with the configured quality, including across seasons.
+        return {
+          itemId: params.itemId,
+          videoId: next.video.id,
+          url: sortedVideoFiles(next.video.files)[0]?.url.hls4,
+          position: 0,
+          quality: settings.values.quality,
+        }
+      }, 0),
     )
     this.scope.defer(remote.push(this.hud.onKey))
     window.addEventListener('keyup', this.hud.onKeyUp, true)
