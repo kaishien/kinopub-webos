@@ -20,9 +20,16 @@ export interface PlaybackSessionOptions {
   onEnded: () => void
 }
 
-const SEEK_STEP_MIN = 10
-const SEEK_STEP_MAX = 120
 const SEEK_COMMIT_MS = 180
+
+function isBuffered(ranges: TimeRanges, target: number) {
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= target && target < ranges.end(i)) return true
+  }
+
+  return false
+}
+
 const FAILED_MESSAGE =
   'Видео не воспроизводится: не помогли ни смена качества, ни обновление ссылок, ни запасной способ. Проверьте интернет и попробуйте ещё раз.'
 
@@ -36,11 +43,11 @@ export class PlaybackSession {
   error = ''
   seekPreview: number | null = null
   fallback = false
-  seekStep = SEEK_STEP_MIN
 
   private element: HTMLVideoElement | null = null
   private resumeAt: number | null = null
   private seekTimer: number | null = null
+  private lastSeek: { target: number; at: number } | null = null
   private wantsToPlay = true
   private linksRefreshed = false
   private autoStepRequested = false
@@ -55,7 +62,7 @@ export class PlaybackSession {
     this.stream = options.stream
     makeAutoObservable<
       this,
-      'options' | 'scope' | 'element' | 'resumeAt' | 'seekTimer' | 'wantsToPlay' | 'linksRefreshed' | 'position' | 'watchdog'
+      'options' | 'scope' | 'element' | 'resumeAt' | 'seekTimer' | 'lastSeek' | 'wantsToPlay' | 'linksRefreshed' | 'position' | 'watchdog'
     >(
       this,
       {
@@ -65,7 +72,7 @@ export class PlaybackSession {
         element: false,
         resumeAt: false,
         seekTimer: false,
-        seekStep: false,
+        lastSeek: false,
         wantsToPlay: false,
         linksRefreshed: false,
         position: false,
@@ -306,27 +313,42 @@ export class PlaybackSession {
 
     if (!el || !el.duration) return false
 
+    this.lastSeek = null
     this.seekPreview = Math.max(0, Math.min(1, fraction)) * el.duration
     this.commitSeek()
 
     return true
   }
 
-  seekBy(delta: number): boolean {
+  seekBy(delta: number, repeating: boolean): boolean {
     const el = this.element
 
     if (!el) return false
 
-    const base = this.seekPreview ?? el.currentTime
+    const now = performance.now()
+    // Consecutive taps add to the last target, even if a buffered seek has already resumed playing.
+    const recent = this.lastSeek && (repeating || now - this.lastSeek.at < SEEK_COMMIT_MS) ? this.lastSeek.target : null
+    const base = this.seekPreview ?? recent ?? el.currentTime
     const limit = this.duration || el.duration || 0
 
-    this.seekPreview = Math.max(0, Math.min(limit, base + delta))
     if (this.seekTimer) clearTimeout(this.seekTimer)
 
-    this.seekTimer = window.setTimeout(this.commitSeek, SEEK_COMMIT_MS)
-    this.seekStep = Math.min(SEEK_STEP_MAX, this.seekStep + 5)
+    this.seekTimer = null
+    this.seekPreview = Math.max(0, Math.min(limit, base + delta))
+    this.lastSeek = { target: this.seekPreview, at: now }
+    if (!repeating && isBuffered(el.buffered, this.seekPreview)) this.commitSeek()
 
     return true
+  }
+
+  finishSeek(repeated: boolean) {
+    if (this.seekPreview === null || !this.lastSeek) return
+
+    // Keep fast taps on an unloaded segment together. A hold has a definite end at keyup.
+    const remaining = SEEK_COMMIT_MS - (performance.now() - this.lastSeek.at)
+
+    if (repeated || remaining <= 0) this.commitSeek()
+    else this.seekTimer = window.setTimeout(this.commitSeek, remaining)
   }
 
   private commitSeek() {
@@ -337,13 +359,14 @@ export class PlaybackSession {
 
     if (el && this.seekPreview !== null) {
       el.currentTime = this.seekPreview
+      if (!isBuffered(el.buffered, this.seekPreview)) this.stream.redirectLoad(this.seekPreview)
+
       this.position = this.seekPreview
       // timeupdate can arrive only after buffering; keep the bar at the committed target meanwhile.
       this.time = this.seekPreview
     }
 
     this.seekPreview = null
-    this.seekStep = SEEK_STEP_MIN
   }
 
   selectQuality(quality: QualityPreference) {

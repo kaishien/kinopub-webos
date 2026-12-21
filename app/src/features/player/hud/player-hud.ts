@@ -1,5 +1,7 @@
+import { getCurrentFocusKey } from '@noriginmedia/norigin-spatial-navigation'
 import { makeAutoObservable } from 'mobx'
 import { RemoteKey, RemoteService } from '@/services/remote/remote.service'
+import { KEY_REPEAT_MS } from '@/shared/ui/motion'
 import type { NextUp } from '../next-up/next-up'
 
 export type PlayerPanelKind = 'tracks' | 'quality' | 'episodes' | 'subtitle-settings'
@@ -9,6 +11,9 @@ export type HudTarget = 'bar' | Exclude<PlayerPanelKind, 'subtitle-settings'>
 
 export const HUD_MS = 4000
 export const PANEL_MS = 30000
+export const BAR_FOCUS_KEY = 'PLAYER-bar'
+const SEEK_STEP_MIN = 10
+const SEEK_STEP_MAX = 120
 const FLASH_MS = 700
 const PAUSE_SCREEN_MS = 8000
 /** Magic Remote OK may arrive as both a click and an Enter key: one press, one toggle. */
@@ -21,7 +26,8 @@ export interface PlayerHudOptions {
   nextUp: Pick<NextUp, 'visible' | 'phase' | 'userActive' | 'dismiss'>
   exit: () => void
   togglePlay: () => void
-  seek: (direction: 1 | -1) => void
+  seek: (delta: number, repeating: boolean) => void
+  finishSeek: (repeated: boolean) => void
 }
 
 /** Owns screen controls and their timers; playback changes are requested through actions. */
@@ -37,11 +43,12 @@ export class PlayerHud {
   private pauseTimer: number | null = null
   private lastClickAt = -Infinity
   private lastEnterAt = -Infinity
+  private seekHold: { code: number; step: number; at: number } | null = null
 
   constructor(private readonly options: PlayerHudOptions) {
-    makeAutoObservable<this, 'options' | 'hudTimer' | 'flashTimer' | 'pauseTimer' | 'lastClickAt' | 'lastEnterAt'>(
+    makeAutoObservable<this, 'options' | 'hudTimer' | 'flashTimer' | 'pauseTimer' | 'lastClickAt' | 'lastEnterAt' | 'seekHold'>(
       this,
-      { options: false, hudTimer: false, flashTimer: false, pauseTimer: false, lastClickAt: false, lastEnterAt: false },
+      { options: false, hudTimer: false, flashTimer: false, pauseTimer: false, lastClickAt: false, lastEnterAt: false, seekHold: false },
       { autoBind: true },
     )
     this.show()
@@ -123,9 +130,30 @@ export class PlayerHud {
     this.pauseScreen = false
   }
 
+  onKeyUp(event: KeyboardEvent) {
+    if (this.seekHold?.code !== event.keyCode) return
+
+    this.options.finishSeek(this.seekHold.step > SEEK_STEP_MIN)
+    this.seekHold = null
+  }
+
+  private seekKey(event: KeyboardEvent) {
+    const code = event.keyCode
+    const now = performance.now()
+    const hold = event.repeat && this.seekHold?.code === code ? this.seekHold : null
+
+    // Apply the navigation repeat rate only to held keys. Each fresh press gets through immediately.
+    if (hold && now - hold.at < KEY_REPEAT_MS) return
+
+    const step = hold ? Math.min(SEEK_STEP_MAX, hold.step + 5) : SEEK_STEP_MIN
+
+    this.seekHold = { code, step, at: now }
+    this.options.seek(code === RemoteKey.Right || code === RemoteKey.FastForward ? step : -step, !!hold)
+  }
+
   onKey(event: KeyboardEvent): boolean {
     const back = RemoteService.isBack(event)
-    const { nextUp, exit, togglePlay, seek } = this.options
+    const { nextUp, exit, togglePlay } = this.options
 
     if (event.keyCode === RemoteKey.Enter) {
       if (performance.now() - this.lastClickAt < OK_ECHO_MS) return true
@@ -191,25 +219,23 @@ export class PlayerHud {
         exit()
 
         return true
-      case RemoteKey.FastForward:
-        seek(1)
-
-        return true
-      case RemoteKey.Rewind:
-        seek(-1)
-
-        return true
       case RemoteKey.Right:
       case RemoteKey.Left:
-        if (this.hudVisible) {
-          this.show() // The focus library handles navigation; the bar handles seeking.
+      case RemoteKey.FastForward:
+      case RemoteKey.Rewind: {
+        const arrow = event.keyCode === RemoteKey.Right || event.keyCode === RemoteKey.Left
+
+        if (arrow && this.hudVisible && getCurrentFocusKey() !== BAR_FOCUS_KEY) {
+          this.show()
 
           return false
         }
 
-        seek(event.keyCode === RemoteKey.Right ? 1 : -1)
+        this.seekKey(event)
 
         return true
+      }
+
       case RemoteKey.Up:
       case RemoteKey.Down:
         if (this.hudVisible) {

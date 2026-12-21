@@ -69,6 +69,10 @@ export class FakeHls {
   audioTrack = -1
   subtitleTrack = -1
   subtitleDisplay = false
+  inFlightFragments: { main: { frag: { start: number; end: number; sn: number | 'initSegment'; loader: object | null } | null } } = {
+    main: { frag: null },
+  }
+
   readonly config: Record<string, unknown>
   readonly loadSource = vi.fn<(url: string) => void>()
   readonly attachMedia = vi.fn<(element: HTMLMediaElement) => void>()

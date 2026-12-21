@@ -11,6 +11,7 @@ import { IconNext, IconPause, IconPlay, IconSpark, IconStack, IconSubs } from '@
 import { useViewModel } from '@/shared/view-model/use-view-model'
 import { ControlButton } from './controls/control-button'
 import { EpisodesPanel } from './episodes-panel/episodes-panel'
+import { BAR_FOCUS_KEY } from './hud/player-hud'
 import { NEXT_UP_FOCUS_KEY, NextUpCard } from './next-up/next-up-card'
 import { PauseScreen } from './pause-screen/pause-screen'
 import { PlayPauseButton } from './play-pause/play-pause-button'
@@ -24,7 +25,7 @@ import { Spinner } from '@/shared/ui/spinner'
 const ICON = { episodes: <IconStack />, tracks: <IconSubs />, quality: <IconSpark />, next: <IconNext /> }
 
 const FOCUS = {
-  bar: 'PLAYER-bar',
+  bar: BAR_FOCUS_KEY,
   tracks: 'PLAYER-tracks',
   quality: 'PLAYER-quality',
   episodes: 'PLAYER-episodes',

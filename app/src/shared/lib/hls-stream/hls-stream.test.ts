@@ -30,6 +30,20 @@ describe('HlsStream', () => {
   })
 
   describe('lifecycle', () => {
+    it('keeps the in-flight target, init segment and completed fragments intact when seeking', () => {
+      const { stream, hls } = playing('auto')
+      const main = hls.inFlightFragments.main
+
+      main.frag = { sn: 2, start: 12, end: 18, loader: {} }
+      stream.redirectLoad(12)
+      stream.redirectLoad(17.99)
+      main.frag = { sn: 'initSegment', start: 0, end: 0, loader: {} }
+      stream.redirectLoad(40)
+      main.frag = { sn: 2, start: 12, end: 18, loader: null }
+      stream.redirectLoad(40)
+      expect(hls.startLoad).not.toHaveBeenCalled()
+    })
+
     it('reuses the worker URL across restarts and releases it on dispose', () => {
       const { stream, hls } = playing('auto')
 

@@ -165,6 +165,15 @@ export class HlsStream {
     this.start()
   }
 
+  redirectLoad(target: number) {
+    const frag = this.hls?.inFlightFragments.main.frag
+
+    if (!frag?.loader || frag.sn === 'initSegment' || (target >= frag.start && target < frag.end)) return
+
+    // currentTime already points at the target. Discard partial data from the old segment before demuxing the new one.
+    this.hls?.startLoad(target, true)
+  }
+
   lowerQuality(): VideoQuality | null {
     const current = this.variant?.quality
     const lower = this.sortedVariants.find((v) => QUALITY_ORDER.indexOf(v.quality) > QUALITY_ORDER.indexOf(current ?? '2160p'))

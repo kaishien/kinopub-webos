@@ -1,3 +1,4 @@
+import { getCurrentFocusKey } from '@noriginmedia/norigin-spatial-navigation'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reaction } from 'mobx'
 import type { Item, Video, VideoFile, VideoQuality } from '@/services/api/api.types'
@@ -8,6 +9,7 @@ import { PlayerScreenViewModel, type PlayerParams } from './player-screen.view-m
 import { FakeErrorTypes, FakeHls } from '@/shared/lib/hls-stream/fake-hls'
 
 vi.mock('hls.js', async () => (await import('@/shared/lib/hls-stream/fake-hls')).fakeHlsModule())
+vi.mock('@noriginmedia/norigin-spatial-navigation', () => ({ getCurrentFocusKey: vi.fn() }))
 
 const ITEM_ID = 7
 const HUD_MS = 4000
@@ -142,6 +144,14 @@ function fakeVideoElement(): FakeVideoElement {
 
 const key = (keyCode: number, name = '') => ({ keyCode, key: name, target: null }) as unknown as KeyboardEvent
 
+function remoteKey(keyCode: number, type: 'keydown' | 'keyup' = 'keydown', repeat = false) {
+  const event = new KeyboardEvent(type, { keyCode, repeat, bubbles: true, cancelable: true })
+
+  document.body.dispatchEvent(event)
+
+  return event.defaultPrevented
+}
+
 interface SetupOptions {
   item?: Item
   settings?: Partial<Settings>
@@ -200,6 +210,7 @@ describe('PlayerScreenViewModel', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
     vi.stubGlobal('MediaError', { MEDIA_ERR_ABORTED: 1, MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3, MEDIA_ERR_SRC_NOT_SUPPORTED: 4 })
     FakeHls.reset()
+    vi.mocked(getCurrentFocusKey).mockReturnValue('PLAYER-tracks')
   })
 
   afterEach(() => {
@@ -353,6 +364,7 @@ describe('PlayerScreenViewModel', () => {
       await settle()
       el.readyState = 0
       vm.seekBy(-587)
+      vm.finishSeek()
       vi.advanceTimersByTime(500)
       el.fire('timeupdate')
 
@@ -447,6 +459,7 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = start
       el.fire('timeupdate')
       vm.seekBy(delta)
+      vm.finishSeek()
 
       expect(vm.shownTime).toBe(target)
       vi.advanceTimersByTime(500)
@@ -475,11 +488,13 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 100
       el.fire('timeupdate')
       vm.seekBy(30)
+      vm.finishSeek()
       vi.advanceTimersByTime(500)
       el.fire('waiting')
       expect(vm.shownTime).toBe(130)
 
       vm.seekBy(20)
+      vm.finishSeek()
       expect(vm.shownTime).toBe(150)
       el.fire('timeupdate')
       expect(vm.shownTime).toBe(150)
@@ -500,7 +515,9 @@ describe('PlayerScreenViewModel', () => {
       expect(vm.shownTime).toBe(110)
       expect(el.currentTime).toBe(100)
 
-      vi.advanceTimersByTime(179)
+      vi.advanceTimersByTime(45)
+      vm.finishSeek()
+      vi.advanceTimersByTime(134)
       expect(el.currentTime).toBe(100)
 
       vi.advanceTimersByTime(1)
@@ -514,6 +531,7 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 100
       el.duration = 2400
       vm.seekBy(10)
+      vm.finishSeek()
       vm.seekToFraction(0.5)
       expect(el.currentTime).toBe(1200)
       expect(vm.seekPreview).toBeNull()
@@ -525,21 +543,175 @@ describe('PlayerScreenViewModel', () => {
       expect(el.currentTime).toBe(0)
     })
 
-    it('accelerates while keys repeat and resets the step after the commit', async () => {
+    it('seeks immediately inside any buffered range and accumulates taps from the exact target', async () => {
+      const { vm, el, hls } = await manifestPlaying()
+
+      vi.mocked(getCurrentFocusKey).mockReturnValue('PLAYER-bar')
+      el.currentTime = 100
+      el.duration = 2400
+      el.buffered = { length: 2, start: (i) => [0, 100][i], end: (i) => [30, 130][i] }
+      hls.inFlightFragments.main.frag = { start: 130, end: 136, sn: 22, loader: {} }
+      remoteKey(RemoteKey.Right)
+      expect(el.currentTime).toBe(110)
+      expect(vm.seekPreview).toBeNull()
+      remoteKey(RemoteKey.Right, 'keyup')
+      vi.advanceTimersByTime(95)
+      el.currentTime = 110.08
+      remoteKey(RemoteKey.Right)
+      remoteKey(RemoteKey.Right, 'keyup')
+      expect(el.currentTime).toBe(120)
+      remoteKey(RemoteKey.Left)
+      remoteKey(RemoteKey.Left, 'keyup')
+      remoteKey(RemoteKey.Left)
+      remoteKey(RemoteKey.Left, 'keyup')
+      expect(el.currentTime).toBe(100)
+      vi.advanceTimersByTime(200)
+      expect(el.currentTime).toBe(100)
+      expect(hls.startLoad).not.toHaveBeenCalled()
+      vm.dispose()
+    })
+
+    it('combines taps landing on a buffer end or in a gap and redirects only the final load', async () => {
+      const { vm, el, hls } = await manifestPlaying()
+
+      el.currentTime = 100
+      el.duration = 2400
+      el.buffered = { length: 2, start: (i) => [0, 140][i], end: (i) => [110, 150][i] }
+      hls.inFlightFragments.main.frag = { start: 110, end: 116, sn: 18, loader: {} }
+      remoteKey(RemoteKey.FastForward)
+      remoteKey(RemoteKey.FastForward, 'keyup')
+      vi.advanceTimersByTime(98)
+      expect(el.currentTime).toBe(100)
+      remoteKey(RemoteKey.FastForward)
+      remoteKey(RemoteKey.FastForward, 'keyup')
+      vi.advanceTimersByTime(179)
+      expect(el.currentTime).toBe(100)
+      expect(hls.startLoad).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(el.currentTime).toBe(120)
+      expect(hls.startLoad).toHaveBeenCalledExactlyOnceWith(120, true)
+      vm.dispose()
+    })
+
+    it('commits only the last unbuffered target at release even for slow repeats', async () => {
       const { vm, el } = await setup()
 
       el.currentTime = 100
       el.duration = 2400
-      vm.onBarArrow('right')
-      vm.onBarArrow('right')
-      vm.onBarArrow('right')
-
-      expect(vm.seekPreview).toBe(100 + 10 + 15 + 20)
-
+      remoteKey(RemoteKey.Rewind)
       vi.advanceTimersByTime(500)
-      vm.onBarArrow('left')
+      remoteKey(RemoteKey.Rewind, 'keydown', true)
+      vi.advanceTimersByTime(205)
+      remoteKey(RemoteKey.Rewind, 'keydown', true)
+      remoteKey(RemoteKey.FastForward, 'keyup')
+      expect(el.currentTime).toBe(100)
+      expect(vm.seekPreview).toBe(55)
+      remoteKey(RemoteKey.Rewind, 'keyup')
+      expect(el.currentTime).toBe(55)
+      expect(vm.seekPreview).toBeNull()
+      vm.dispose()
+    })
 
-      expect(vm.seekPreview).toBe(145 - 10)
+    it('keeps the first buffered target as the hold origin while playback advances', async () => {
+      const { vm, el } = await setup()
+
+      el.currentTime = 100
+      el.duration = 2400
+      el.buffered = { length: 1, start: () => 100, end: () => 112 }
+      remoteKey(RemoteKey.FastForward)
+      expect(el.currentTime).toBe(110)
+      vi.advanceTimersByTime(500)
+      el.currentTime = 110.45
+      remoteKey(RemoteKey.FastForward, 'keydown', true)
+      expect(vm.seekPreview).toBe(125)
+      remoteKey(RemoteKey.FastForward, 'keyup')
+      expect(el.currentTime).toBe(125)
+      vm.dispose()
+    })
+
+    it.each([
+      [RemoteKey.Right, RemoteKey.Left],
+      [RemoteKey.FastForward, RemoteKey.Rewind],
+    ])('keeps rapid separate presses of key %i at ten seconds across HUD activation', async (forward, backward) => {
+      const { vm, el } = await setup()
+
+      el.currentTime = 100
+      el.duration = 2400
+      vi.advanceTimersByTime(HUD_MS)
+      expect(remoteKey(forward)).toBe(true)
+      expect(vm.seekPreview).toBe(110)
+      remoteKey(forward, 'keyup')
+      vi.mocked(getCurrentFocusKey).mockReturnValue('PLAYER-bar')
+      vi.advanceTimersByTime(35)
+      expect(remoteKey(forward)).toBe(true)
+      remoteKey(forward, 'keyup')
+      expect(vm.seekPreview).toBe(120)
+      vi.advanceTimersByTime(180)
+      expect(el.currentTime).toBe(120)
+      remoteKey(forward)
+      remoteKey(forward, 'keyup')
+      vi.advanceTimersByTime(50)
+      remoteKey(backward)
+      remoteKey(backward, 'keyup')
+      expect(vm.seekPreview).toBe(120)
+      vi.advanceTimersByTime(180)
+      expect(el.currentTime).toBe(120)
+      vm.dispose()
+    })
+
+    it('accelerates only same-key repeats, across the initial delay, and resets on reversal and release', async () => {
+      const { vm, el } = await setup()
+
+      vi.mocked(getCurrentFocusKey).mockReturnValue('PLAYER-bar')
+      el.currentTime = 100
+      el.duration = 2400
+      remoteKey(RemoteKey.Right)
+      vi.advanceTimersByTime(500)
+      expect(el.currentTime).toBe(100)
+      expect(vm.seekPreview).toBe(110)
+      remoteKey(RemoteKey.Right, 'keydown', true)
+      expect(vm.seekPreview).toBe(125)
+      vi.advanceTimersByTime(40)
+      remoteKey(RemoteKey.Right, 'keydown', true)
+      expect(vm.seekPreview).toBe(125)
+      vi.advanceTimersByTime(110)
+      remoteKey(RemoteKey.Right, 'keydown', true)
+      expect(vm.seekPreview).toBe(145)
+      remoteKey(RemoteKey.Left, 'keydown', true)
+      expect(vm.seekPreview).toBe(135)
+      vi.advanceTimersByTime(150)
+      remoteKey(RemoteKey.Left, 'keydown', true)
+      expect(vm.seekPreview).toBe(120)
+      remoteKey(RemoteKey.Left, 'keyup')
+      remoteKey(RemoteKey.Left, 'keydown', true)
+      expect(vm.seekPreview).toBe(110)
+      remoteKey(RemoteKey.Left)
+      expect(vm.seekPreview).toBe(100)
+      vm.dispose()
+    })
+
+    it('caps a held transport key at 120 seconds and clamps both ends of the video', async () => {
+      const { vm, el } = await setup()
+
+      el.currentTime = 5
+      el.duration = 2400
+      remoteKey(RemoteKey.Rewind)
+      expect(vm.seekPreview).toBe(0)
+      remoteKey(RemoteKey.Rewind, 'keyup')
+      remoteKey(RemoteKey.FastForward)
+      for (let i = 1; i <= 23; i++) {
+        vi.advanceTimersByTime(150)
+        const before = vm.seekPreview!
+
+        remoteKey(RemoteKey.FastForward, 'keydown', true)
+        expect(vm.seekPreview! - before).toBe(Math.min(10 + 5 * i, 120))
+      }
+
+      vm.seekToFraction(0.999)
+      remoteKey(RemoteKey.FastForward, 'keyup')
+      remoteKey(RemoteKey.FastForward)
+      expect(vm.seekPreview).toBe(2400)
+      vm.dispose()
     })
 
     it('clamps to the start and the end', async () => {
@@ -548,24 +720,29 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 5
       el.duration = 2400
       vm.seekBy(-10)
+      vm.finishSeek()
       expect(vm.seekPreview).toBe(0)
 
       vi.advanceTimersByTime(500)
       el.currentTime = 2395
       vm.seekBy(10)
+      vm.finishSeek()
       expect(vm.seekPreview).toBe(2400)
     })
 
-    it('onBarArrow seeks sideways, leaves the bar downwards and ignores up', async () => {
+    it('seeks once in capture, leaving only downward navigation to the focus library', async () => {
       const { vm, el } = await setup()
 
       el.currentTime = 100
       el.duration = 2400
 
+      vi.mocked(getCurrentFocusKey).mockReturnValue('PLAYER-bar')
+      expect(remoteKey(RemoteKey.Left)).toBe(true)
       expect(vm.onBarArrow('left')).toBe(false)
       expect(vm.seekPreview).toBe(90)
       expect(vm.onBarArrow('down')).toBe(true)
       expect(vm.onBarArrow('up')).toBe(false)
+      vm.dispose()
     })
 
     it('brings the HUD back with the bar focused', async () => {
@@ -1645,7 +1822,7 @@ describe('PlayerScreenViewModel', () => {
       expect(onKey(key(RemoteKey.FastForward))).toBe(true)
       expect(vm.seekPreview).toBe(110)
       expect(onKey(key(RemoteKey.Rewind))).toBe(true)
-      expect(vm.seekPreview).toBe(95)
+      expect(vm.seekPreview).toBe(100)
 
       expect(onKey(key(RemoteKey.Stop))).toBe(true)
       expect(router.back).toHaveBeenCalledTimes(1)
@@ -1749,6 +1926,7 @@ describe('PlayerScreenViewModel', () => {
       el.currentTime = 120
       el.duration = 2400
       vm.seekBy(60)
+      vm.finishSeek()
       vm.togglePlay()
       vm.dispose()
       vi.advanceTimersByTime(30000)

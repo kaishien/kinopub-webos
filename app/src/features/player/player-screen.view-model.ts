@@ -93,7 +93,8 @@ export class PlayerScreenViewModel {
       nextUp: this.nextUp,
       exit: () => this.exit(),
       togglePlay: () => this.togglePlay(),
-      seek: (direction) => this.seekBy(direction * this.playback.seekStep),
+      seek: (delta, repeating) => this.seekBy(delta, repeating),
+      finishSeek: (repeated) => this.finishSeek(repeated),
     })
 
     this.tracks = new PlayerTracks({
@@ -156,6 +157,8 @@ export class PlayerScreenViewModel {
       ),
     )
     this.scope.defer(remote.push(this.hud.onKey))
+    window.addEventListener('keyup', this.hud.onKeyUp, true)
+    this.scope.defer(() => window.removeEventListener('keyup', this.hud.onKeyUp, true))
   }
 
   get stream() {
@@ -460,8 +463,12 @@ export class PlayerScreenViewModel {
     if (this.playback.seekToFraction(fraction)) this.hud.show(HUD_MS, 'bar')
   }
 
-  seekBy(delta: number) {
-    if (this.playback.seekBy(delta)) this.hud.show(HUD_MS, 'bar')
+  seekBy(delta: number, repeating = false) {
+    if (this.playback.seekBy(delta, repeating)) this.hud.show(HUD_MS, 'bar')
+  }
+
+  finishSeek(repeated = false) {
+    this.playback.finishSeek(repeated)
   }
 
   retry() {
@@ -494,12 +501,7 @@ export class PlayerScreenViewModel {
   }
 
   onBarArrow(direction: string): boolean {
-    if (direction === 'left' || direction === 'right') {
-      this.seekBy(direction === 'right' ? this.playback.seekStep : -this.playback.seekStep)
-
-      return false
-    }
-
+    // Horizontal keys are handled in capture, before spatial navigation throttles separate presses.
     return direction === 'down'
   }
 
