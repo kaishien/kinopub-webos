@@ -17,6 +17,9 @@ import { PlayerTracks, type PanelOption } from './tracks/player-tracks'
 export type { HudTarget, PlayerPanel, PlayerPanelKind } from './hud/player-hud'
 export type { PanelOption } from './tracks/player-tracks'
 
+// The API normally tries multiple hosts. Don't block playback on the entire sequence during recovery.
+const LINK_REFRESH_TIMEOUT_MS = 8000
+
 export interface PlayerParams {
   itemId: number
   videoId: number
@@ -74,7 +77,17 @@ export class PlayerScreenViewModel {
       trailerUrl: params.trailerUrl,
       files: () => this.video?.files ?? [],
       streamKind: () => settings.values.stream,
-      refresh: () => this.item.refetch(),
+      refresh: async () => {
+        const timer = setTimeout(() => {
+          if (!this.scope.signal.aborted) void queryClient.cancelQueries({ queryKey: itemQueryKey(params.itemId), exact: true })
+        }, LINK_REFRESH_TIMEOUT_MS)
+
+        try {
+          await this.item.refetch()
+        } finally {
+          clearTimeout(timer)
+        }
+      },
       notify: (message) => ui.showToast(message),
       onTime: (time, duration, previewing) => this.onTime(time, duration, previewing),
       onPlay: () => this.hud.cancelPauseScreen(),
@@ -151,7 +164,8 @@ export class PlayerScreenViewModel {
       reaction(
         () => this.video?.id,
         () => {
-          if (this.video && !this.isTrailer) playbackProgress.start(params.itemId, this.video, params.startTime, this.season || undefined)
+          if (this.video && !this.isTrailer)
+            playbackProgress.start(params.itemId, this.video, params.startTime, this.season || undefined, this.item.data)
         },
         { fireImmediately: true },
       ),

@@ -1,6 +1,6 @@
 import { makeAutoObservable, observable, reaction, runInAction } from 'mobx'
 import type { ApiService } from '@/services/api/api.service'
-import type { Video } from '@/services/api/api.types'
+import type { ItemShort, Video } from '@/services/api/api.types'
 import type { AuthService } from '@/services/auth/auth.service'
 import type { StorageService } from '@/services/storage/storage.service'
 import { resumePoint } from '@/shared/lib/resume-point'
@@ -18,13 +18,16 @@ interface Position {
   season?: number
   time: number
   revision?: number
+  recordedAt?: number
+  duration?: number
 }
 
 interface RecentPosition extends Position {
+  preview?: ItemShort
   completed: boolean
 }
 
-type ProgressVideo = Pick<Video, 'id' | 'number'>
+type ProgressVideo = Pick<Video, 'id' | 'number'> & Partial<Pick<Video, 'duration'>>
 type ProgressAuth = Pick<AuthService, 'status' | 'user'>
 type ProgressApi = Pick<ApiService, 'markTime' | 'user'>
 export class PlaybackProgressService {
@@ -152,7 +155,17 @@ export class PlaybackProgressService {
 
   record(itemId: number, video: ProgressVideo, time: number, season?: number, sync = true) {
     const account = this.account
-    const position = { account, itemId, videoId: video.id, videoNumber: video.number, time, season, revision: ++this.revision }
+    const position = {
+      account,
+      itemId,
+      videoId: video.id,
+      videoNumber: video.number,
+      time,
+      season,
+      revision: ++this.revision,
+      recordedAt: Date.now(),
+      duration: video.duration,
+    }
 
     if (this.disposed || !validPosition(position)) return
 
@@ -170,7 +183,7 @@ export class PlaybackProgressService {
     if (sync) void this.flush()
   }
 
-  start(itemId: number, video: ProgressVideo, time: number, season?: number) {
+  start(itemId: number, video: ProgressVideo, time: number, season?: number, item?: ItemShort) {
     const position = {
       account: this.account,
       itemId,
@@ -183,8 +196,26 @@ export class PlaybackProgressService {
 
     if (this.disposed || !validPosition(position)) return
 
-    this.setRecent({ ...position, completed: false })
+    // Keep only card data. An Item also contains signed streams for every episode.
+    const preview = item && {
+      id: item.id,
+      title: item.title,
+      type: item.type,
+      subtype: item.subtype,
+      year: item.year,
+      posters: item.posters,
+    }
+
+    this.setRecent({ ...position, completed: false, preview })
     this.persistRecent()
+  }
+
+  get recentViews() {
+    const account = this.account
+
+    return [...this.recent.values()].filter(
+      (p): p is RecentPosition & { recordedAt: number } => p.account === account && p.recordedAt !== undefined,
+    )
   }
 
   lastPlayed(itemId: number): { videoId: number; time: number; completed: boolean } | undefined {
@@ -200,7 +231,7 @@ export class PlaybackProgressService {
 
     if (this.disposed || !position || position.videoId !== videoId) return
 
-    this.setRecent({ ...position, completed: true })
+    this.setRecent({ ...position, completed: true, recordedAt: Date.now() })
     this.persistRecent()
   }
 
@@ -211,7 +242,13 @@ export class PlaybackProgressService {
 
     const selected = this.recent.get(itemKey(account, itemId))
 
-    if (selected?.videoId === video.id) return selected.completed ? 0 : selected.time
+    if (selected?.videoId === video.id) {
+      if (selected.completed) return 0
+      // Legacy builds saved a transient first frame over a valid server position. Keep deliberate zero seeks.
+      if (!selected.recordedAt && selected.time > 0 && selected.time <= 0.5 && fallback > 60) return fallback
+
+      return selected.time
+    }
     if (video.watched === 1) return fallback
 
     return this.pending.get(key(account, itemId, video.id))?.time ?? fallback
@@ -353,9 +390,10 @@ export class PlaybackProgressService {
 
   private setRecent(position: RecentPosition) {
     const id = itemKey(position.account, position.itemId)
+    const preview = position.preview ?? this.recent.get(id)?.preview
 
     this.recent.delete(id)
-    this.recent.set(id, position)
+    this.recent.set(id, { ...position, preview })
     while (this.recent.size > LIMIT) this.recent.delete(this.recent.keys().next().value!)
   }
 
@@ -390,6 +428,7 @@ function validPosition(value: unknown): value is Position {
     typeof p.time === 'number' &&
     Number.isFinite(p.time) &&
     p.time >= 0 &&
+    (p.recordedAt === undefined || (Number.isFinite(p.recordedAt) && p.recordedAt > 0)) &&
     (p.revision === undefined || (Number.isSafeInteger(p.revision) && p.revision >= 0))
   )
 }

@@ -18,6 +18,7 @@ export interface CardProps {
   /** Top-10 position: a big number in the left gutter, badges hidden so the poster stays clean. */
   rank?: number
   onPress: (item: ItemShort) => void
+  onLongPress?: (item: ItemShort) => void
   onFocus?: (item: ItemShort, layout: FocusLayout) => void
   onBlur?: (item: ItemShort) => void
 }
@@ -32,6 +33,7 @@ export const Card = memo(function Card({
   caption = true,
   rank,
   onPress,
+  onLongPress,
   onFocus,
   onBlur,
 }: CardProps) {
@@ -45,6 +47,7 @@ export const Card = memo(function Card({
       focusKey={focusKey}
       className={cx(styles.card, wide ? styles.cardWide : styles.cardPoster, rank !== undefined && styles.cardRanked)}
       onPress={() => onPress(item)}
+      onLongPress={onLongPress ? () => onLongPress(item) : undefined}
       onFocus={onFocus ? (layout) => onFocus(item, layout) : undefined}
       onBlur={onBlur ? () => onBlur(item) : undefined}
     >
@@ -57,11 +60,18 @@ export const Card = memo(function Card({
             +{item.new}
           </Badge>
         )}
-        {(kp || imdb) && rank === undefined && (
+        {!caption && subtitle ? (
           <div className={styles.cardRatings}>
-            {kp && <Badge>КП {kp}</Badge>}
-            {imdb && <Badge>IMDb {imdb}</Badge>}
+            <Badge>{subtitle}</Badge>
           </div>
+        ) : (
+          (kp || imdb) &&
+          rank === undefined && (
+            <div className={styles.cardRatings}>
+              {kp && <Badge>КП {kp}</Badge>}
+              {imdb && <Badge>IMDb {imdb}</Badge>}
+            </div>
+          )
         )}
         {progress !== undefined && progress > 0 && (
           <div className={styles.cardProgress}>

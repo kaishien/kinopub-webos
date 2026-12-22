@@ -43,6 +43,19 @@ describe('PlaybackProgressService', () => {
     expect(setup({ storage }).progress.lastPlayed(1)).toEqual({ videoId: 32, time: 200, completed: false })
   })
 
+  it('ignores a legacy first-frame save for the same episode without overriding an intentional restart', () => {
+    const storage = new StorageService()
+
+    storage.set('playback-progress-recent', [
+      { account: 'alice', itemId: 1, videoId: 10, videoNumber: 2, time: 0.050999, completed: false },
+    ])
+    const { progress } = setup({ storage })
+
+    expect(progress.resume(1, video(), 1503)).toBe(1503)
+    progress.start(1, video(), 0)
+    expect(progress.resume(1, video(), 1503)).toBe(0)
+  })
+
   it('remembers the selected episode and actual position after acknowledgement and recreation', async () => {
     const { progress, storage } = setup()
 

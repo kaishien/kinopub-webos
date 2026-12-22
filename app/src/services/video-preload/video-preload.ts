@@ -1,4 +1,4 @@
-import { comparer, reaction } from 'mobx'
+import { comparer, observable, reaction } from 'mobx'
 import type { QualityPreference } from '@/services/settings/settings.service'
 import type { TrackMemoryService } from '@/services/track-memory/track-memory.service'
 import { HlsStream } from '@/shared/lib/hls-stream/hls-stream'
@@ -33,8 +33,12 @@ export class VideoPreload {
       this.pending = undefined
     }
 
+    const visible = observable.box(!document.hidden)
+    const onVisibility = () => visible.set(!document.hidden)
+
+    document.addEventListener('visibilitychange', onVisibility)
     const stop = reaction(
-      getTarget,
+      () => (visible.get() ? getTarget() : null),
       (target) => {
         cancel()
         const url = target?.url
@@ -52,6 +56,7 @@ export class VideoPreload {
     )
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
       stop()
       cancel()
     }

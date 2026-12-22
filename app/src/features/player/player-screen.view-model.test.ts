@@ -153,6 +153,11 @@ function bufferedCredits(el: FakeVideoElement) {
 
 const key = (keyCode: number, name = '') => ({ keyCode, key: name, target: null }) as unknown as KeyboardEvent
 
+function visibility(hidden: boolean) {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden)
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
 function remoteKey(keyCode: number, type: 'keydown' | 'keyup' = 'keydown', repeat = false) {
   const event = new KeyboardEvent(type, { keyCode, repeat, bubbles: true, cancelable: true })
 
@@ -224,6 +229,55 @@ describe('PlayerScreenViewModel', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  describe('returning from the background', () => {
+    it.each([true, false])('keeps buffered media and respects the play intent (playing: %s)', async (playing) => {
+      const { vm, el, services, hls } = await manifestPlaying()
+
+      el.currentTime = 184
+      el.fire('timeupdate')
+      el.buffered = { length: 1, start: () => 180, end: () => 201 }
+      el.paused = false
+      if (!playing) vm.togglePlay()
+
+      visibility(true)
+      expect(el.paused).toBe(true)
+      expect(hls.stopLoad).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(60000)
+      visibility(false)
+
+      expect(hls.startLoad).toHaveBeenCalledWith(184, true)
+      expect(el.paused).toBe(!playing)
+      expect(services.api.item).toHaveBeenCalledOnce()
+      expect(vm.error).toBe('')
+      expect(vm.fallback).toBe(false)
+      vm.dispose()
+      visibility(true)
+      visibility(false)
+      expect(hls.startLoad).toHaveBeenCalledOnce()
+    })
+
+    it('restarts an interrupted load once at the saved position without charging time in the background', async () => {
+      const { vm, el, services, hls } = await manifestPlaying({ startTime: 50 })
+
+      el.currentTime = 222
+      el.fire('timeupdate')
+      visibility(true)
+      el.currentTime = 0
+      el.readyState = 0
+      hls.fatal(FakeErrorTypes.OTHER_ERROR)
+      vi.advanceTimersByTime(90000)
+      expect(services.api.item).toHaveBeenCalledOnce()
+      expect(vm.fallback).toBe(false)
+      visibility(false)
+      await settle()
+      expect(services.api.item).toHaveBeenCalledTimes(2)
+      expect(FakeHls.instances).toHaveLength(2)
+      expect(FakeHls.last.config.startPosition).toBe(222)
+      expect(vm.error).toBe('')
+      vm.dispose()
+    })
   })
 
   describe('item and source', () => {
@@ -350,14 +404,16 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('resume', () => {
-    it('does not save a transient zero while the initial resume is still loading', async () => {
+    it.each([0, 0.050999, 0.5])('does not save a transient %s while restoring playback', async (time) => {
       const { vm, services, el } = await setup({ startTime: 587 })
 
       services.playbackProgress.record(ITEM_ID, vm.video!, 587, 1, false)
       el.readyState = 0
-      el.currentTime = 0
+      el.currentTime = time
       el.fire('timeupdate')
+      el.readyState = 4
       el.fire('pause')
+      expect(vm.time).toBe(587)
       vm.dispose()
 
       expect(services.playbackProgress.resume(ITEM_ID, vm.video!)).toBe(587)
@@ -939,7 +995,14 @@ describe('PlayerScreenViewModel', () => {
       expect(vm.hudVisible).toBe(true)
 
       vm.openPanel('tracks')
-      vi.advanceTimersByTime(HUD_MS * 10)
+      vi.advanceTimersByTime(HUD_MS)
+      vm.onPointerMove()
+      expect(vm.panel).toBe('tracks')
+      expect(vm.hudTarget).toBe('bar')
+
+      // An error must own the screen even after the panel times out.
+      await vi.advanceTimersByTimeAsync(PANEL_MS + STALL_MS)
+      expect(vm.error).toBe(FAILED_MESSAGE)
       vm.onPointerMove()
       expect(vm.hudVisible).toBe(false)
     })
@@ -1581,6 +1644,77 @@ describe('PlayerScreenViewModel', () => {
   })
 
   describe('recovery', () => {
+    it.each(['levelLoadTimeOut', 'audioTrackLoadTimeOut', 'manifestLoadError'])(
+      'refreshes links on %s without waiting for quality changes or repeating the same request',
+      async (details) => {
+        const { vm, el, hls, services } = await manifestPlaying({ startTime: 503, quality: 'max' })
+
+        el.readyState = 0
+        const failure = { type: FakeErrorTypes.NETWORK_ERROR, fatal: details === 'manifestLoadError', details }
+
+        hls.emit('hlsError', failure)
+        hls.emit('hlsError', failure)
+        vi.advanceTimersByTime(1000)
+        expect(services.api.item).toHaveBeenCalledTimes(2)
+        expect(vm.fallback).toBe(false)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        await settle()
+        expect(FakeHls.instances).toHaveLength(2)
+        expect(FakeHls.last.config.startPosition).toBe(503)
+        expect(vm.stream.quality).toBe('max')
+        vm.dispose()
+      },
+    )
+
+    it('cancels a hung link refresh and releases the watchdog', async () => {
+      const { vm, el, services, hls } = await manifestPlaying({ startTime: 123 })
+
+      el.readyState = 0
+      services.api.item.mockImplementationOnce(() => new Promise(() => {}))
+      hls.emit('hlsError', { type: FakeErrorTypes.NETWORK_ERROR, fatal: true, details: 'manifestLoadTimeOut' })
+      const signal = services.api.item.mock.calls.at(-1)![1]!
+
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(signal.aborted).toBe(true)
+      expect(FakeHls.instances).toHaveLength(2)
+      expect(FakeHls.last.config.startPosition).toBe(123)
+      vi.advanceTimersByTime(STALL_MS)
+      expect(vm.fallback).toBe(true)
+      vm.dispose()
+    })
+
+    it('refreshes only once per outage and re-arms after playback advances', async () => {
+      const { vm, el, services, hls } = await manifestPlaying()
+      const fresh = structuredClone(SERIAL)
+      const failure = { type: FakeErrorTypes.NETWORK_ERROR, fatal: true, details: 'levelLoadTimeOut' }
+
+      for (const entry of fresh.seasons![0].episodes[1].files) entry.url.hls4 += '?new'
+      services.api.item.mockResolvedValue(fresh)
+      hls.emit('hlsError', failure)
+      await settle()
+      expect(FakeHls.instances).toHaveLength(2)
+      expect(FakeHls.last.loadSource).toHaveBeenCalledWith(expect.stringContaining('?new'))
+      el.currentTime = 20
+      el.fire('timeupdate')
+      FakeHls.last.emit('hlsError', failure)
+      await settle()
+      expect(FakeHls.instances).toHaveLength(3)
+      expect(FakeHls.last.config.startPosition).toBe(20)
+      expect(vm.fallback).toBe(false)
+      vm.dispose()
+    })
+
+    it('does not drop quality before metadata when the loader hangs silently', async () => {
+      const { vm, el, services } = await manifestPlaying({ quality: 'max' })
+
+      el.readyState = 0
+      vi.advanceTimersByTime(STALL_MS)
+      expect(services.api.item).toHaveBeenCalledTimes(2)
+      expect(vm.stream.quality).toBe('max')
+      await settle()
+      vm.dispose()
+    })
+
     it('keeps Auto adaptive and does not keep requesting the same downshift during an outage', async () => {
       const { vm, hls, services } = await manifestPlaying({ quality: 'auto' }, [480, 720, 1080])
 

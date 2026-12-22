@@ -1,7 +1,9 @@
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation'
-import { memo, type CSSProperties, type ReactNode } from 'react'
+import { memo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '@/shared/lib/cx'
 import { useServices } from '@/services/services'
+
+const LONG_PRESS_MS = 600
 
 /** Node only: coordinates are read lazily and only navigation needs them. */
 export interface FocusLayout {
@@ -15,6 +17,7 @@ export interface PressableProps {
   focusKey?: string
   focusable?: boolean
   onPress?: () => void
+  onLongPress?: () => void
   onFocus?: (layout: FocusLayout) => void
   onBlur?: () => void
   /** Return false to block navigation in this direction. */
@@ -30,15 +33,50 @@ export const Pressable = memo(function Pressable(props: PressableProps) {
 })
 
 /** The Magic Remote pointer takes focus on hover; mousemove rather than mouseenter, which fires before the pointer is marked as in use. */
-function PressableNode({ children, className, style, focusKey, focusable = true, onPress, onFocus, onBlur, onArrow }: PressableProps) {
+function PressableNode({
+  children,
+  className,
+  style,
+  focusKey,
+  focusable = true,
+  onPress,
+  onLongPress,
+  onFocus,
+  onBlur,
+  onArrow,
+}: PressableProps) {
   const { ui } = useServices()
+  const started = useRef<number | null>(null)
+
+  // Decide on release so auto-repeat cannot activate an option in the newly opened sheet.
+  const begin = () => {
+    started.current ??= performance.now()
+  }
+
+  const release = () => {
+    const at = started.current
+
+    started.current = null
+    if (at === null) return
+    if (performance.now() - at >= LONG_PRESS_MS) onLongPress?.()
+    else onPress?.()
+  }
+
+  const cancel = () => {
+    started.current = null
+  }
+
   const { ref, focused, focusSelf } = useFocusable<object, HTMLDivElement>({
     focusKey,
     focusable,
-    onEnterPress: onPress,
+    onEnterPress: onLongPress ? begin : onPress,
+    onEnterRelease: onLongPress ? release : undefined,
     onArrowPress: onArrow ? (direction) => onArrow(direction) : undefined,
     onFocus: onFocus ? (layout) => onFocus({ node: layout.node as HTMLElement | null }) : undefined,
-    onBlur: onBlur ? () => onBlur() : undefined,
+    onBlur: () => {
+      cancel()
+      onBlur?.()
+    },
   })
 
   return (
@@ -48,7 +86,9 @@ function PressableNode({ children, className, style, focusKey, focusable = true,
       className={cx(className, focused && 'is-focused')}
       style={style}
       onMouseMove={() => ui.pointer && !focused && focusSelf()}
-      onClick={onPress}
+      onMouseDown={onLongPress ? begin : undefined}
+      onMouseLeave={onLongPress ? cancel : undefined}
+      onClick={onLongPress ? release : onPress}
     >
       {children}
     </div>

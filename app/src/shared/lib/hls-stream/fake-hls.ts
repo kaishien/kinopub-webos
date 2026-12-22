@@ -1,3 +1,4 @@
+import type * as HlsModule from 'hls.js'
 import { vi } from 'vitest'
 
 /**
@@ -77,6 +78,7 @@ export class FakeHls {
   readonly loadSource = vi.fn<(url: string) => void>()
   readonly attachMedia = vi.fn<(element: HTMLMediaElement) => void>()
   readonly startLoad = vi.fn()
+  readonly stopLoad = vi.fn()
   readonly recoverMediaError = vi.fn()
   readonly destroy = vi.fn()
   private readonly handlers = new Map<string, Set<Handler>>()
@@ -121,6 +123,8 @@ export class FakeHls {
 }
 
 /** Factory for `vi.mock('hls.js', fakeHlsModule)`. */
-export function fakeHlsModule() {
-  return { default: FakeHls, Events: FakeEvents, ErrorTypes: FakeErrorTypes }
+export async function fakeHlsModule() {
+  const { ErrorDetails } = await vi.importActual<typeof HlsModule>('hls.js')
+
+  return { default: FakeHls, ErrorDetails, Events: FakeEvents, ErrorTypes: FakeErrorTypes }
 }

@@ -1,3 +1,6 @@
+import { setFocus } from '@noriginmedia/norigin-spatial-navigation'
+import { splitTitle } from '@/shared/lib/format'
+import { Sheet, SheetOption } from '@/shared/ui/sheet'
 import { observer } from 'mobx-react-lite'
 import { ItemsRow } from '@/shared/ui/items-row'
 import { Page } from '@/shared/ui/page'
@@ -8,6 +11,12 @@ import { Status } from '@/shared/ui/status'
 
 export const HomeScreen = observer(function HomeScreen() {
   const vm = useViewModel((services) => new HomeScreenViewModel(services))
+
+  const closeMenu = (hide: boolean) => {
+    const focus = vm.closeContinueMenu(hide)
+
+    if (focus) requestAnimationFrame(() => setFocus(focus))
+  }
 
   if (vm.isLoading) {
     return (
@@ -27,22 +36,31 @@ export const HomeScreen = observer(function HomeScreen() {
   }
 
   return (
-    <Page hero focusKey="PAGE-home" initialFocusKey={vm.firstShelfFocusKey}>
-      {vm.visibleShelves.map((shelf) => (
-        <ItemsRow
-          key={shelf.key}
-          focusKey={`ROW-${shelf.key}`}
-          title={shelf.title}
-          items={shelf.query.data ?? []}
-          moreLink={shelf.moreLink}
-          ranked={shelf.ranked}
-          progressOf={shelf.key === CONTINUE_SHELF_KEY ? continueProgress : undefined}
-          subtitleOf={shelf.key === CONTINUE_SHELF_KEY ? continueSubtitle : undefined}
-        />
-      ))}
-    </Page>
+    <>
+      <Page hero focusKey="PAGE-home" initialFocusKey={vm.firstShelfFocusKey}>
+        {vm.visibleShelves.map((shelf) => (
+          <ItemsRow
+            key={shelf.key}
+            focusKey={`ROW-${shelf.key}`}
+            title={shelf.title}
+            items={shelf.query.data ?? []}
+            moreLink={shelf.moreLink}
+            ranked={shelf.ranked}
+            onPress={shelf.key === CONTINUE_SHELF_KEY ? vm.continueWatching : undefined}
+            onLongPress={shelf.key === CONTINUE_SHELF_KEY ? vm.openContinueMenu : undefined}
+            progressOf={shelf.key === CONTINUE_SHELF_KEY ? vm.continueProgress : undefined}
+            subtitleOf={shelf.key === CONTINUE_SHELF_KEY ? vm.continueSubtitle : undefined}
+          />
+        ))}
+      </Page>
+      {vm.continueMenu && (
+        <Sheet title={splitTitle(vm.continueMenu.title).ru} onClose={() => closeMenu(false)} initialFocusKey="HOME-hide">
+          <SheetOption focusKey="HOME-hide" onPress={() => closeMenu(true)}>
+            Убрать из продолжения
+          </SheetOption>
+          <SheetOption onPress={() => closeMenu(false)}>Отмена</SheetOption>
+        </Sheet>
+      )}
+    </>
   )
 })
-
-const continueProgress = (item: { total?: number; watched?: number }) => (item.total ? (item.watched ?? 0) / item.total : undefined)
-const continueSubtitle = (item: { new?: number }) => (item.new ? `${item.new} новых` : undefined)

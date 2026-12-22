@@ -12,13 +12,25 @@ export interface ItemsRowProps {
   items: ItemShort[]
   focusKey: string
   moreLink?: string
+  onPress?: (item: ItemShort) => void
+  onLongPress?: (item: ItemShort) => void
   progressOf?: (item: ItemShort) => number | undefined
   subtitleOf?: (item: ItemShort) => string | undefined
   /** Top-10: cards get their position as a big number. */
   ranked?: boolean
 }
 
-export const ItemsRow = memo(function ItemsRow({ title, items, focusKey, moreLink, progressOf, subtitleOf, ranked }: ItemsRowProps) {
+export const ItemsRow = memo(function ItemsRow({
+  title,
+  items,
+  focusKey,
+  moreLink,
+  onPress,
+  onLongPress,
+  progressOf,
+  subtitleOf,
+  ranked,
+}: ItemsRowProps) {
   const { hero } = usePage()
   const count = items.length + (moreLink ? 1 : 0)
   const renderItem = useCallback(
@@ -33,13 +45,15 @@ export const ItemsRow = memo(function ItemsRow({ title, items, focusKey, moreLin
           item={item}
           focusKey={cellFocusKey}
           caption={!hero}
+          onPress={onPress}
+          onLongPress={onLongPress}
           progress={progressOf?.(item)}
           subtitle={subtitleOf?.(item)}
           rank={ranked ? index + 1 : undefined}
         />
       )
     },
-    [items, moreLink, hero, progressOf, subtitleOf, ranked],
+    [items, moreLink, hero, onPress, onLongPress, progressOf, subtitleOf, ranked],
   )
   const imageOf = useCallback((index: number) => items[index]?.posters.medium, [items])
 
@@ -53,6 +67,8 @@ const RowCard = memo(function RowCard({
   item,
   focusKey,
   caption,
+  onPress,
+  onLongPress,
   progress,
   subtitle,
   rank,
@@ -61,6 +77,8 @@ const RowCard = memo(function RowCard({
   item: ItemShort
   focusKey: string
   caption: boolean
+  onPress?: (item: ItemShort) => void
+  onLongPress?: (item: ItemShort) => void
   progress?: number
   subtitle?: string
   rank?: number
@@ -76,7 +94,8 @@ const RowCard = memo(function RowCard({
       progress={progress}
       subtitle={subtitle}
       rank={rank}
-      onPress={(it) => router.navigate(link.item(it.id), { state: { preview: it } })}
+      onLongPress={onLongPress}
+      onPress={onPress ?? ((it) => router.navigate(link.item(it.id), { state: { preview: it } }))}
       onFocus={(it) => {
         notify(index)
         ui.focusItem(it, subtitle)

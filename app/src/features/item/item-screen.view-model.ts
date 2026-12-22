@@ -181,7 +181,12 @@ export class ItemScreenViewModel {
 
   mount() {
     const { videoPreload, settings } = this.services
+    const refreshOnReturn = () => {
+      if (!document.hidden && Date.now() - this.item.dataUpdatedAt >= ITEM_STALE_MS) void this.item.refetch()
+    }
 
+    document.addEventListener('visibilitychange', refreshOnReturn)
+    this.scope.defer(() => document.removeEventListener('visibilitychange', refreshOnReturn))
     this.scope.defer(
       videoPreload.watch(() => {
         const next = this.next
@@ -243,7 +248,7 @@ export class ItemScreenViewModel {
           last = video
           lastSeason = season.number
           if (recent && video.id === recent.videoId) {
-            if (!recent.completed) return { video, season: season.number, resumeFrom: recent.time }
+            if (!recent.completed) return { video, season: season.number, resumeFrom: progress.resume(this.id, video) }
 
             // A completed selection supersedes unwatched episodes in skipped seasons.
             next = undefined

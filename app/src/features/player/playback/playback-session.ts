@@ -21,6 +21,8 @@ export interface PlaybackSessionOptions {
 }
 
 const SEEK_COMMIT_MS = 180
+const START_FRAME_S = 0.5
+const RECOVERY_PROGRESS_S = 10
 
 function isBuffered(ranges: TimeRanges, target: number) {
   for (let i = 0; i < ranges.length; i++) {
@@ -50,7 +52,9 @@ export class PlaybackSession {
   private seekTimer: number | null = null
   private lastSeek: { target: number; at: number } | null = null
   private wantsToPlay = true
-  private linksRefreshed = false
+  private suspended = false
+  private refreshing = false
+  private refreshedAt: number | null = null
   private autoStepRequested = false
   /** Survives the element's currentTime resetting during a source restart. */
   private position: number
@@ -63,7 +67,7 @@ export class PlaybackSession {
     this.stream = options.stream
     makeAutoObservable<
       this,
-      'options' | 'scope' | 'element' | 'resumeAt' | 'seekTimer' | 'lastSeek' | 'wantsToPlay' | 'linksRefreshed' | 'position' | 'watchdog'
+      'options' | 'scope' | 'element' | 'resumeAt' | 'seekTimer' | 'lastSeek' | 'wantsToPlay' | 'refreshedAt' | 'position' | 'watchdog'
     >(
       this,
       {
@@ -75,7 +79,7 @@ export class PlaybackSession {
         seekTimer: false,
         lastSeek: false,
         wantsToPlay: false,
-        linksRefreshed: false,
+        refreshedAt: false,
         position: false,
         watchdog: false,
       },
@@ -83,13 +87,13 @@ export class PlaybackSession {
     )
     this.watchdog = new StallWatchdog({
       element: () => this.element,
-      active: () => this.wantsToPlay && !this.error && this.seekPreview === null,
+      active: () => !this.suspended && !this.refreshing && this.wantsToPlay && !this.error && this.seekPreview === null,
       onStall: (kind) => this.recover(kind),
     })
     this.scope.defer(() => this.watchdog.dispose())
     this.scope.defer(
       reaction(
-        () => (this.usesManifest ? this.bestFile?.url.hls4 : undefined),
+        () => (this.usesManifest && !this.suspended && !this.refreshing ? this.bestFile?.url.hls4 : undefined),
         (url) => {
           if (!url) return
 
@@ -114,8 +118,9 @@ export class PlaybackSession {
   get currentTime() {
     const el = this.element
 
-    // Reloading a source briefly resets the element before the requested position is restored.
-    if (!el || (el.currentTime === 0 && el.readyState < 2 && this.position > 0)) return undefined
+    // webOS may report the first frame (~0.05s) while restoring a source, even on pause/exit.
+    // A real rewind updates position in commitSeek before any media events arrive.
+    if (!el || (el.currentTime <= START_FRAME_S && this.position > START_FRAME_S)) return undefined
 
     return el.currentTime
   }
@@ -202,6 +207,7 @@ export class PlaybackSession {
   }
 
   private bind(el: HTMLVideoElement) {
+    document.addEventListener('visibilitychange', this.onVisibility)
     el.addEventListener('progress', this.updateBuffer)
     el.addEventListener('timeupdate', this.onTimeUpdate)
     el.addEventListener('durationchange', this.onDurationChange)
@@ -216,6 +222,7 @@ export class PlaybackSession {
   }
 
   private unbind(el: HTMLVideoElement) {
+    document.removeEventListener('visibilitychange', this.onVisibility)
     el.removeEventListener('progress', this.updateBuffer)
     el.removeEventListener('timeupdate', this.onTimeUpdate)
     el.removeEventListener('durationchange', this.onDurationChange)
@@ -227,6 +234,40 @@ export class PlaybackSession {
     el.removeEventListener('error', this.onError)
     el.removeEventListener('loadedmetadata', this.onLoaded)
     el.removeEventListener('seeking', this.onSeeking)
+  }
+
+  private onVisibility() {
+    const el = this.element
+
+    if (!el || this.suspended === document.hidden) return
+
+    this.suspended = document.hidden
+    this.watchdog.reset()
+    if (this.error || el.ended) return
+
+    if (this.suspended) {
+      // Keep user intent separate from the pause imposed by webOS.
+      this.position = this.currentTime ?? this.position
+      el.pause()
+      if (this.usesManifest) this.stream.suspend()
+
+      return
+    }
+
+    this.refreshedAt = null
+    this.autoStepRequested = false
+    if (this.refreshing) return
+
+    const interrupted = el.error || (this.usesManifest && this.stream.failure) || !isBuffered(el.buffered, this.position)
+
+    if (!this.isTrailer && interrupted) {
+      void this.refreshLinks(this.position)
+
+      return
+    }
+
+    if (this.usesManifest) this.stream.resume(this.position)
+    if (this.wantsToPlay) void el.play().catch(() => {})
   }
 
   private updateBuffer() {
@@ -244,18 +285,20 @@ export class PlaybackSession {
   private onTimeUpdate() {
     const el = this.element
 
-    if (!el) return
+    const time = this.currentTime
 
-    this.time = el.currentTime
+    if (!el || this.suspended || time === undefined) return
+
+    this.time = this.position = time
+    if (this.refreshedAt !== null && time >= this.refreshedAt + RECOVERY_PROGRESS_S) this.refreshedAt = null
+
     this.updateBuffer()
-    if (el.currentTime > 0.5) this.position = el.currentTime
-
-    this.options.onTime(el.currentTime, this.duration || el.duration || 0, this.seekPreview !== null)
+    this.options.onTime(time, this.duration || el.duration || 0, this.seekPreview !== null)
   }
 
   private onSeeking() {
     this.updateBuffer()
-    if (this.element && this.element.currentTime > 0.5) this.position = this.element.currentTime
+    this.position = this.currentTime ?? this.position
   }
 
   private onDurationChange() {
@@ -300,7 +343,7 @@ export class PlaybackSession {
     }
 
     this.options.onLoaded()
-    if (this.wantsToPlay) void el.play().catch(() => {})
+    if (this.wantsToPlay && !this.suspended) void el.play().catch(() => {})
     else this.buffering = false
   }
 
@@ -398,14 +441,14 @@ export class PlaybackSession {
   }
 
   private recover(reason: StallKind | StreamFailure) {
-    if (this.error || this.isTrailer) return
+    if (this.error || this.isTrailer || this.suspended || this.refreshing) return
 
     const at = this.position
     const network = reason === 'starved' || reason === 'network'
     const auto = this.stream.quality === 'auto'
 
     // The automatic level may not change at all during an outage. Only nudge it once per stall.
-    if (reason === 'starved' && this.usesManifest && !(auto && this.autoStepRequested)) {
+    if (reason === 'starved' && this.usesManifest && this.element?.readyState && !(auto && this.autoStepRequested)) {
       const lower = this.stream.lowerQuality()
 
       if (lower) {
@@ -416,8 +459,8 @@ export class PlaybackSession {
         return
       }
     }
-    if (network && !this.linksRefreshed) {
-      this.linksRefreshed = true
+    if (network && this.refreshedAt === null) {
+      this.refreshedAt = at
       void this.refreshLinks(at)
 
       return
@@ -444,17 +487,24 @@ export class PlaybackSession {
   }
 
   private async refreshLinks(at: number) {
+    this.refreshing = true
     this.buffering = true
     this.watchdog.reset()
-    const before = this.usesManifest ? this.bestFile?.url.hls4 : this.src
+    const before = this.src
 
     this.resumeAt = at
+    if (this.usesManifest) this.stream.suspend()
+
     await this.options.refresh()
     runInAction(() => {
+      this.refreshing = false
+      if (this.scope.signal.aborted || this.suspended) return
+
+      // While refreshing, only this action may start the stream, even if the URL changed.
       if (this.usesManifest) {
         const url = this.bestFile?.url.hls4
 
-        if (url && url === before) this.stream.restart(url, at)
+        if (url) this.stream.restart(url, this.position)
 
         this.resumeAt = null
       } else if (this.element && this.src === before && this.src) {
@@ -466,25 +516,11 @@ export class PlaybackSession {
   }
 
   retry() {
-    const at = this.position
-
     this.error = ''
     this.wantsToPlay = true
-    this.linksRefreshed = false
+    this.refreshedAt = null
     this.fallback = false
-    this.resumeAt = at
-    this.buffering = true
-    this.watchdog.reset()
-    void this.options.refresh().then(() =>
-      runInAction(() => {
-        const url = this.bestFile?.url.hls4
-
-        if (this.usesManifest && url) this.stream.restart(url, at)
-        else this.element?.load()
-
-        this.watchdog.reset()
-      }),
-    )
+    void this.refreshLinks(this.position)
   }
 
   dispose() {

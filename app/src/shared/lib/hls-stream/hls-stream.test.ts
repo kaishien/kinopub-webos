@@ -77,6 +77,8 @@ describe('HlsStream', () => {
       stream.attach(element())
       expect(FakeHls.instances).toHaveLength(1)
       expect(FakeHls.last.config.progressive).toBe(false)
+      expect(FakeHls.last.config.playlistLoadPolicy).toBeUndefined()
+      expect(FakeHls.last.config.manifestLoadPolicy).toBeUndefined()
     })
 
     it.each([0, 42])('streams VOD segments progressively from position %i without overriding auto quality', (position) => {
@@ -91,6 +93,8 @@ describe('HlsStream', () => {
       expect(hls.attachMedia).toHaveBeenCalledWith(el)
       expect(hls.loadSource).toHaveBeenCalledWith(URL1)
       expect(hls.config.startPosition).toBe(position)
+      expect(hls.config.playlistLoadPolicy).toMatchObject({ default: { maxTimeToFirstByteMs: 4000, timeoutRetry: null } })
+      expect(hls.config.manifestLoadPolicy).toEqual(hls.config.playlistLoadPolicy)
       expect(hls.config.progressive).toBe(true)
       expect(hls.config.startLevel).toBe(-1)
     })
@@ -519,6 +523,17 @@ describe('HlsStream', () => {
   })
 
   describe('errors', () => {
+    it('does not interrupt a buffered video or restart for a subtitle timeout', () => {
+      const { stream, hls, el } = playing('max')
+
+      Object.defineProperty(el, 'readyState', { value: 4, configurable: true })
+      hls.emit(FakeEvents.ERROR, { type: FakeErrorTypes.NETWORK_ERROR, fatal: false, details: 'levelLoadTimeOut' })
+      expect(stream.failure).toBeNull()
+      Object.defineProperty(el, 'readyState', { value: 0 })
+      hls.emit(FakeEvents.ERROR, { type: FakeErrorTypes.NETWORK_ERROR, fatal: false, details: 'subtitleTrackLoadTimeOut' })
+      expect(stream.failure).toBeNull()
+    })
+
     it('ignores non-fatal errors', () => {
       const { stream, hls } = playing('auto')
 

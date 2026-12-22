@@ -108,6 +108,27 @@ describe('player screen lifecycle', () => {
       expect(FakeHls.instances).toHaveLength(0)
     })
 
+    it('drops the suspended preload and prepares fresh links on return', async () => {
+      const fresh = { ...video, files: [{ ...video.files[0], url: { ...video.files[0].url, hls4: url + '?new' } }] }
+
+      services.api.item.mockResolvedValue({ ...item, seasons: [{ ...item.seasons![0], episodes: [fresh] }] })
+      card.mount()
+      vi.advanceTimersByTime(1000)
+      const pending = FakeHls.last
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(pending.destroy).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(60000)
+      expect(FakeHls.instances).toHaveLength(1)
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(services.api.item).toHaveBeenCalledOnce()
+      expect(FakeHls.instances).toHaveLength(2)
+      expect(FakeHls.last.loadSource).toHaveBeenCalledWith(url + '?new')
+    })
+
     it.each([false, true])('hands off the same detached stream (manifest ready: %s)', (ready) => {
       services.trackMemory.rememberAudio(item.id, 'Original')
       services.trackMemory.rememberSubtitle(item.id, 'eng')

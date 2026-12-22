@@ -1,5 +1,6 @@
 // oxlint-disable import/no-named-as-default, import/no-named-as-default-member -- hls.js exports the class as default; its types only know that
 import Hls, {
+  ErrorDetails,
   ErrorTypes,
   Events,
   type AudioTrackSwitchedData,
@@ -63,6 +64,27 @@ export function shortAudioName(name: string) {
 export type StreamFailure = 'network' | 'media' | 'audio'
 
 const SELF_RECOVERY_ATTEMPTS = 2
+
+// A stalled VOD playlist needs fresh signed links. Don't stack loader retries on top of session recovery.
+const VOD_PLAYLIST_POLICY = {
+  default: {
+    maxTimeToFirstByteMs: 4000,
+    maxLoadTimeMs: 8000,
+    timeoutRetry: null,
+    errorRetry: { maxNumRetry: 1, retryDelayMs: 500, maxRetryDelayMs: 500 },
+  },
+}
+
+const PLAYLIST_TIMEOUTS = new Set<ErrorDetails>([
+  ErrorDetails.MANIFEST_LOAD_TIMEOUT,
+  ErrorDetails.LEVEL_LOAD_TIMEOUT,
+  ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT,
+])
+const PLAYLIST_ERRORS = new Set<ErrorDetails>([
+  ErrorDetails.MANIFEST_LOAD_ERROR,
+  ErrorDetails.LEVEL_LOAD_ERROR,
+  ErrorDetails.AUDIO_TRACK_LOAD_ERROR,
+])
 
 export class HlsStream {
   variants: StreamVariant[] = []
@@ -165,6 +187,14 @@ export class HlsStream {
     this.start()
   }
 
+  suspend() {
+    this.hls?.stopLoad()
+  }
+
+  resume(position: number) {
+    this.hls?.startLoad(position, true)
+  }
+
   redirectLoad(target: number) {
     const frag = this.hls?.inFlightFragments.main.frag
 
@@ -238,12 +268,14 @@ export class HlsStream {
 
     // The ESM build needs an explicit worker. A blob works from the TV's file:// origin.
     this.workerUrl ??= URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }))
+    const vod = this.startPosition >= 0
     const hls = new Hls({
+      ...(vod && { manifestLoadPolicy: VOD_PLAYLIST_POLICY, playlistLoadPolicy: VOD_PLAYLIST_POLICY }),
       pLoader: this.playlistRequest ? createPlaylistLoader(this.playlistRequest) : undefined,
       enableWorker: true,
       workerPath: this.workerUrl,
       // VOD always supplies a position, even at zero. Feed the decoder before the whole segment arrives.
-      progressive: this.startPosition >= 0,
+      progressive: vod,
       startFragPrefetch: prefetch,
       maxBufferLength: 40,
       backBufferLength: 30,
@@ -330,14 +362,23 @@ export class HlsStream {
   }
 
   private onError(data: ErrorData) {
-    if (!data.fatal || !this.hls) return
+    if (!this.hls || this.failure) return
+
+    // hls.js can report the first timeout as non-fatal and keep retrying the same CDN.
+    const network = data.type === ErrorTypes.NETWORK_ERROR
+    const expired = [401, 403, 410].includes(data.response?.code ?? 0)
+    const playlistFailed = PLAYLIST_TIMEOUTS.has(data.details) || (PLAYLIST_ERRORS.has(data.details) && (data.fatal || expired))
+    const refresh =
+      this.startPosition >= 0 && network && (playlistFailed || (expired && (data.frag?.type === 'main' || data.frag?.type === 'audio')))
+
+    if (!data.fatal && !(refresh && (!this.element || this.element.readyState < 3))) return
     if (!this.element && this.hls.config.startFragPrefetch) {
-      this.failure = data.type === ErrorTypes.NETWORK_ERROR ? 'network' : 'media'
+      this.failure = network ? 'network' : 'media'
       this.dispose()
 
       return
     }
-    if (data.type === ErrorTypes.NETWORK_ERROR && this.networkRetries < SELF_RECOVERY_ATTEMPTS) {
+    if (network && !refresh && this.networkRetries < SELF_RECOVERY_ATTEMPTS) {
       this.networkRetries++
       this.hls.startLoad()
 
@@ -351,7 +392,7 @@ export class HlsStream {
     }
 
     runInAction(() => {
-      this.failure = data.type === ErrorTypes.NETWORK_ERROR ? 'network' : 'media'
+      this.failure = network ? 'network' : 'media'
     })
   }
 }
